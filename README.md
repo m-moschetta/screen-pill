@@ -19,6 +19,13 @@ a dormire da solo.
   subito se ti allontani e non lavora nessuno.
 - **Rispetta i video**: se un'altra app tiene acceso lo schermo per un motivo
   legittimo (un video in riproduzione), non interviene.
+- **Quanto tempo hai**: un conto alla rovescia, tipo pomodoro, stima quanto manca
+  prima che il primo agente finisca, cioè quanto tempo hai per fare altro. Lo vedi
+  in grande, con un anello, sulla schermata nera, e accanto all'icona nella barra
+  dei menu (`● 2  12′`). La stima viene dal ritmo dei passi già fatti: tempo
+  trascorso diviso per i passi completati (quello in corso conta metà), per i passi
+  che restano. Compare dopo il primo passo completato, e solo per gli agenti che
+  hanno una lista di passi.
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.
@@ -29,7 +36,7 @@ Gli agenti che legge, tutti in locale:
 |---|---|---|---|
 | Claude Code (app e terminale) | `~/.claude/sessions`, transcript in `~/.claude/projects` | la lista di attività sotto i messaggi | apre proprio quella sessione |
 | Codex | `~/.codex/sessions` | il piano a passi (`update_plan`) | apre la conversazione (`codex://threads/…`) |
-| Droid (Factory) | `~/.factory/sessions` | la lista `TodoWrite` | apre l'app Factory |
+| Droid (Factory) | `~/.factory/sessions` | la lista `TodoWrite` | apre la sessione (`factory-desktop://sessions/…`) |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | `task.md` dell'agente, altrimenti i passi fatti | apre Antigravity |
 | Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (bacheca attività) | le sotto-attività | apre Grok Build |
 
@@ -72,7 +79,8 @@ Il registro è in `~/Library/Logs/schermo-agenti.log`.
 Prima `swiftc -O *.swift -o bin/schermo-agenti` (lo fa anche `install.sh`), poi:
 
 ```bash
-./bin/schermo-agenti --status            # stato degli agenti nel terminale
+./bin/schermo-agenti --status            # stato degli agenti e stima, nel terminale
+./bin/schermo-agenti --status --links    # più il link che apre ogni sessione
 ./bin/schermo-agenti --menu              # il menu della barra, come testo
 ./bin/schermo-agenti --snapshot out.png  # la schermata nera, come immagine
 ./bin/schermo-agenti --preview           # la schermata nera, subito
@@ -97,9 +105,11 @@ per questo è nella lista `--ignore` di default.
 - **La schermata nera non blocca il Mac**: al ritorno non chiede la password.
   La chiede di nuovo quando lo schermo si spegne davvero.
 - Legge file interni di Claude, Codex, Droid, Antigravity e Grok Build e usa i link
-  `claude://code/continue?session=…` e `codex://threads/…`. Non sono interfacce
+  `claude://code/continue?session=…`, `codex://threads/…` e `factory-desktop://sessions/…`. Non sono interfacce
   documentate: un aggiornamento di quelle app può far sparire i loro agenti
   dalla schermata (il resto continua a funzionare).
+- La stima del tempo è una media: se un passo è molto più lungo degli altri
+  (una build, dei test), sbaglia per difetto finché quel passo non finisce.
 - Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
   la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
   ⌘ + trascina.

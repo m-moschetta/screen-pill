@@ -41,7 +41,7 @@ private func jsonLines(_ text: String, containing keys: [String]) -> [[String: A
 
 private let isoFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
 private let isoPlain = ISO8601DateFormatter()
-private func isoDate(_ s: Any?) -> Date? {
+func isoDate(_ s: Any?) -> Date? {
     guard let s = s as? String else { return nil }
     return isoFrac.date(from: s) ?? isoPlain.date(from: s)
 }
@@ -200,6 +200,10 @@ final class OtherAgentsReader {
                       since: busy ? (lastUserAt ?? mtime) : (lastAt ?? mtime), project: isPrompt ? "" : project, plan: summarize(todos))
         a.source = "Droid"
         a.appBundle = "com.electron.factory"
+        // Factory apre la sessione con factory-desktop://sessions/<id> (rotta "/sessions/<id>" dell'app).
+        if let id = start["id"] as? String, id.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil {
+            a.openLink = "factory-desktop://sessions/\(id)"
+        }
         return a
     }
 

@@ -105,6 +105,7 @@ struct PlanSummary {
     var total: Int
     var completed: Int
     var current: String?
+    var startedAt: Date? = nil        // quando l'agente ha scritto la lista (per la stima)
     var allDone: Bool { total > 0 && completed >= total }
 }
 
@@ -193,6 +194,7 @@ final class AgentReader {
         let text = String(decoding: data, as: UTF8.self)
 
         var items: [(content: String, status: String)] = []
+        var planStart: Date?
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             guard line.contains("update_plan") || line.contains("wrap_up") else { continue }
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -205,6 +207,7 @@ final class AgentReader {
                 if name.hasSuffix("update_plan") {
                     if let list = input["items"] as? [[String: Any]] {
                         items = list.map { ($0["content"] as? String ?? "", $0["status"] as? String ?? "pending") }
+                        planStart = isoDate(o["timestamp"])
                     }
                     if input["advance"] as? Bool == true {
                         if let i = items.firstIndex(where: { $0.status == "in_progress" }) {
@@ -228,7 +231,8 @@ final class AgentReader {
             total: items.count,
             completed: items.filter { $0.status == "completed" }.count,
             current: items.first(where: { $0.status == "in_progress" })?.content
-                ?? items.first(where: { $0.status == "pending" })?.content)
+                ?? items.first(where: { $0.status == "pending" })?.content,
+            startedAt: planStart)
         planCache[url.path] = (stamp, result)
         return result
     }
@@ -249,6 +253,34 @@ func progressBar(_ p: PlanSummary) -> String {
     return String(repeating: "▰", count: filled) + String(repeating: "▱", count: n - filled)
 }
 
+// MARK: - Stima del tempo che resta
+
+/// Quanto manca alla fine di un agente, dal ritmo dei passi già fatti:
+/// tempo trascorso / passi fatti (contando a metà quello in corso) × passi che restano.
+/// Serve almeno un passo completato; senza lista dei passi non c'è stima.
+func estimate(_ a: Agent, now: Date = Date()) -> (remaining: TimeInterval, elapsed: TimeInterval)? {
+    guard a.isBusy, let p = a.plan, p.total > 0, p.completed >= 1, p.completed < p.total else { return nil }
+    var start = a.since
+    if let s = p.startedAt, s > start { start = s }
+    let elapsed = now.timeIntervalSince(start)
+    guard elapsed > 30 else { return nil }
+    let done = Double(p.completed) + 0.5
+    let remaining = max(60, elapsed / done * (Double(p.total) - done))
+    return (remaining, elapsed)
+}
+
+/// L'agente che finirà per primo: è il tempo che hai per fare altro.
+func soonest(_ agents: [Agent]) -> (agent: Agent, remaining: TimeInterval, elapsed: TimeInterval)? {
+    agents.compactMap { a in estimate(a).map { (a, $0.remaining, $0.elapsed) } }.min { $0.1 < $1.1 }
+}
+
+func durationText(_ t: TimeInterval, short: Bool = false) -> String {
+    let m = Int((t / 60).rounded())
+    if m < 1 { return short ? "<1′" : "meno di un minuto" }
+    if m < 60 { return short ? "\(m)′" : "\(m) min" }
+    return short ? "\(m / 60)h\(String(format: "%02d", m % 60))" : "\(m / 60) h \(m % 60) min"
+}
+
 /// Riga di dettaglio di un agente: avanzamento, passo in corso, da quanto.
 func detailLine(_ a: Agent) -> String {
     var detail = ""
@@ -258,7 +290,8 @@ func detailLine(_ a: Agent) -> String {
     } else if let n = a.note {
         detail = n
     }
-    let state = a.isBusy ? "in corso \(agoText(a.since))" : (a.status == "idle" ? "finito \(agoText(a.since))" : a.status)
+    var state = a.isBusy ? "in corso \(agoText(a.since))" : (a.status == "idle" ? "finito \(agoText(a.since))" : a.status)
+    if let e = estimate(a) { state += "  ·  fine tra ~\(durationText(e.remaining))" }
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
 }
 
@@ -298,7 +331,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         } else {
             t.append(NSAttributedString(string: "● ", attributes: [.font: font, .foregroundColor: NSColor.systemGreen]))
             t.append(NSAttributedString(string: "\(busy.count)", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-            b.toolTip = busy.map { $0.name }.joined(separator: "\n")
+            if let s = soonest(busy) {
+                t.append(NSAttributedString(string: "  \(durationText(s.remaining, short: true))", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            b.toolTip = busy.map { a in a.name + (estimate(a).map { " · fine tra ~\(durationText($0.remaining))" } ?? "") }.joined(separator: "\n")
         }
         b.attributedTitle = t
     }
@@ -311,7 +347,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
         update(busy: busy)
 
-        let head = NSMenuItem(title: busy.isEmpty ? "Nessun agente al lavoro" : (busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro"), action: nil, keyEquivalent: "")
+        var headText = busy.isEmpty ? "Nessun agente al lavoro" : (busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro")
+        if let s = soonest(busy) { headText += " · hai circa \(durationText(s.remaining)) liberi" }
+        let head = NSMenuItem(title: headText, action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
 
@@ -357,7 +395,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
     /// Link che apre la conversazione: per Claude il suo claude://code/continue?session=local_…,
     /// per gli altri quello che il lettore ha trovato (es. codex://threads/<id>).
-    func clickLink(_ a: Agent) -> String? {
+    func clickLink(_ a: Agent) -> String? { MenuBar.link(for: a) }
+
+    static func link(for a: Agent) -> String? {
         if a.source == "Claude" {
             guard let id = a.hostSessionId, id.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { return nil }
             return "claude://code/continue?session=\(id)&source=desktop_action"
@@ -395,6 +435,7 @@ final class StatusView: NSView {
         }
 
         var lines: [(NSAttributedString, CGFloat)] = []   // (testo, spazio sopra)
+        var ring: (line: Int, progress: Double)?           // anello accanto al conto alla rovescia
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"
         lines.append((attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight), 0))
 
@@ -406,6 +447,17 @@ final class StatusView: NSView {
             head = busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro"
         }
         lines.append((attr(head, 15, gray(0.42)), 4))
+
+        if let s = soonest(busy) {
+            let indent = NSMutableParagraphStyle(); indent.lineBreakMode = .byTruncatingTail
+            indent.firstLineHeadIndent = 64; indent.headIndent = 64
+            let c = NSMutableAttributedString(string: "~\(durationText(s.remaining))\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 30, weight: .light), .foregroundColor: gray(0.55), .paragraphStyle: indent])
+            c.append(NSAttributedString(string: "liberi, poi finisce «\(s.agent.name)»", attributes: [
+                .font: NSFont.systemFont(ofSize: 13), .foregroundColor: gray(0.36), .paragraphStyle: indent]))
+            ring = (lines.count, s.elapsed / (s.elapsed + s.remaining))
+            lines.append((c, 20))
+        }
 
         // Prima chi lavora, poi chi ha finito nell'ultima ora.
         let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }
@@ -437,6 +489,18 @@ final class StatusView: NSView {
         var y = margin + max(0, bounds.height - blockH - 2 * margin) * anchor.y
         for (i, (s, gap)) in lines.enumerated() {
             y += gap
+            if let r = ring, r.line == i {
+                // Anello tipo pomodoro: la parte verde è il tempo già passato.
+                let d: CGFloat = 46
+                let center = NSPoint(x: x + d / 2, y: y + heights[i] / 2)
+                let track = NSBezierPath(); track.appendArc(withCenter: center, radius: d / 2, startAngle: 0, endAngle: 360)
+                track.lineWidth = 3; gray(0.14).setStroke(); track.stroke()
+                let arc = NSBezierPath()
+                // Vista capovolta (isFlipped): in senso orario partendo dall'alto.
+                arc.appendArc(withCenter: center, radius: d / 2, startAngle: -90, endAngle: -90 + 360 * CGFloat(min(1, max(0, r.progress))), clockwise: false)
+                arc.lineWidth = 3; arc.lineCapStyle = .round
+                NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1).setStroke(); arc.stroke()
+            }
             s.draw(with: NSRect(x: x, y: y, width: maxW, height: heights[i]), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             y += heights[i]
         }
@@ -459,7 +523,8 @@ final class Controller: NSObject {
     var previousApp: NSRunningApplication?
     var timer: Timer?
     var menuBar: MenuBar?
-    var manualUntil = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
+    var manualUntil = Date.distantPast
+    var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
 
     init(cfg: Config) { self.cfg = cfg }
 
@@ -471,7 +536,7 @@ final class Controller: NSObject {
             self.manualUntil = Date().addingTimeInterval(3)
             self.show(agents: self.reader.read())
         }
-        menuBar?.update(busy: reader.read(withPlans: false).filter { $0.isBusy })
+        menuBar?.update(busy: reader.read().filter { $0.isBusy })
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             let w = self?.menuBar?.item.button?.window
             log("icona nella barra dei menu: \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
@@ -518,7 +583,10 @@ final class Controller: NSObject {
             return
         }
 
-        menuBar?.update(busy: reader.read(withPlans: false).filter { $0.isBusy })
+        if now.timeIntervalSince(lastMenuRefresh) >= 15 {
+            lastMenuRefresh = now
+            menuBar?.update(busy: reader.read().filter { $0.isBusy })
+        }
 
         if idle < cfg.idle { handledThisIdle = false; return }
         if handledThisIdle { return }
@@ -601,6 +669,8 @@ if cfg.statusOnly {
     for a in agents {
         var s = "[\(a.status)] \(a.source) · \(a.name) (\(a.project))"
         if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
+        if let e = estimate(a) { s += " · fine tra ~\(durationText(e.remaining)) (trascorsi \(durationText(e.elapsed)))" }
+        if CommandLine.arguments.contains("--links"), let l = MenuBar.link(for: a) { s += "\n      → \(l)" }
         print(s)
     }
     exit(0)
