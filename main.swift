@@ -129,10 +129,24 @@ final class AgentReader {
     private var planCache: [String: (stamp: String, plan: PlanSummary?)] = [:]
     private var pathCache: [String: URL] = [:]
     private let others = OtherAgentsReader()
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "schermo-agenti.lettura", qos: .utility)
+    private var reading = false        // solo dal thread principale
 
     /// Tutti gli agenti: sessioni Claude Code, più Codex, Droid e Antigravity.
     func read(withPlans: Bool = true) -> [Agent] {
-        readClaude(withPlans: withPlans) + others.read()
+        lock.lock(); defer { lock.unlock() }
+        return readClaude(withPlans: withPlans) + others.read()
+    }
+
+    /// Legge in background (può volerci più di un secondo) e risponde sul thread principale.
+    func readAsync(_ done: @escaping ([Agent]) -> Void) {
+        guard !reading else { return }
+        reading = true
+        queue.async {
+            let agents = self.read()
+            DispatchQueue.main.async { self.reading = false; done(agents) }
+        }
     }
 
     private func readClaude(withPlans: Bool) -> [Agent] {
@@ -296,12 +310,24 @@ func detailLine(_ a: Agent) -> String {
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
 }
 
+/// Apre la conversazione dell'agente; se non c'è un link valido, apre solo la sua app.
+func openAgent(_ a: Agent) { openLink(MenuBar.link(for: a), bundle: a.appBundle ?? "com.anthropic.claudefordesktop") }
+
+func openLink(_ link: String?, bundle: String?) {
+    if let link, let url = URL(string: link) {
+        NSWorkspace.shared.open(url)
+    } else if let bundle, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+        NSWorkspace.shared.openApplication(at: app, configuration: .init())
+    }
+}
+
 // MARK: - Barra dei menu
 
 final class MenuBar: NSObject, NSMenuDelegate {
     let item: NSStatusItem
     let reader: AgentReader
     var onShowNow: (() -> Void)?
+    var onToggleIsland: (() -> Void)?
 
     init(reader: AgentReader) {
         self.reader = reader
@@ -378,6 +404,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let show = NSMenuItem(title: "Mostra la schermata nera ora", action: #selector(showNow), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
+        if Island.isSupported {
+            let isl = NSMenuItem(title: "Mostra nella Dynamic Island", action: #selector(toggleIsland), keyEquivalent: "")
+            isl.target = self
+            isl.state = Island.isEnabled ? .on : .off
+            menu.addItem(isl)
+        }
         let logItem = NSMenuItem(title: "Apri il registro", action: #selector(openLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
@@ -405,11 +437,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     /// claude://code/continue?session=local_…  Senza id valido apre solo l'app.
     @objc func openSession(_ sender: NSMenuItem) {
         let info = sender.representedObject as? [String: String] ?? [:]
-        if let link = info["link"], let url = URL(string: link) {
-            NSWorkspace.shared.open(url)
-        } else if let bundle = info["bundle"], let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-            NSWorkspace.shared.openApplication(at: app, configuration: .init())
-        }
+        openLink(info["link"], bundle: info["bundle"])
     }
 
     /// Link che apre la conversazione: per Claude il suo claude://code/continue?session=local_…,
@@ -424,6 +452,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         return a.openLink
     }
     @objc func showNow() { onShowNow?() }
+    @objc func toggleIsland() { onToggleIsland?() }
     @objc func openLog() {
         NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log"))
     }
@@ -542,6 +571,7 @@ final class Controller: NSObject {
     var previousApp: NSRunningApplication?
     var timer: Timer?
     var menuBar: MenuBar?
+    var island: Island?
     var manualUntil = Date.distantPast
     var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
 
@@ -555,7 +585,12 @@ final class Controller: NSObject {
             self.manualUntil = Date().addingTimeInterval(3)
             self.show(agents: self.reader.read())
         }
-        menuBar?.update(busy: reader.read().filter { $0.isBusy })
+        menuBar?.onToggleIsland = { [weak self] in
+            Island.isEnabled.toggle()
+            self?.setUpIsland()
+        }
+        setUpIsland()
+        refresh()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             let w = self?.menuBar?.item.button?.window
             log("icona nella barra dei menu: \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
@@ -563,9 +598,27 @@ final class Controller: NSObject {
         if cfg.preview { show(agents: reader.read()) }
         schedule(interval: cfg.preview ? 0.5 : 5)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.shownAt != nil else { return }
+            guard let self else { return }
+            self.island?.rebuild()
+            guard self.shownAt != nil else { return }
             let a = self.views.first?.agents ?? []
             self.hide(); self.show(agents: a)
+        }
+    }
+
+    func setUpIsland() {
+        island = nil
+        guard Island.isEnabled else { return }
+        island = Island()
+        island?.onNeedsRefresh = { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    /// Rilegge gli agenti in background e aggiorna icona e isola.
+    func refresh() {
+        reader.readAsync { [weak self] agents in
+            self?.menuBar?.update(busy: agents.filter { $0.isBusy })
+            self?.island?.update(agents)
         }
     }
 
@@ -604,7 +657,7 @@ final class Controller: NSObject {
 
         if now.timeIntervalSince(lastMenuRefresh) >= 15 {
             lastMenuRefresh = now
-            menuBar?.update(busy: reader.read().filter { $0.isBusy })
+            refresh()
         }
 
         if idle < cfg.idle { handledThisIdle = false; return }
@@ -654,6 +707,7 @@ final class Controller: NSObject {
                                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                     "Schermo Agenti: stato degli agenti" as CFString, &assertion)
         shownAt = Date()
+        island?.suspend(true)
         schedule(interval: 0.5)
     }
 
@@ -664,6 +718,7 @@ final class Controller: NSObject {
         NSCursor.unhide()
         if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }
         shownAt = nil
+        island?.suspend(false)
         if let p = previousApp, p.processIdentifier != ProcessInfo.processInfo.processIdentifier { p.activate() }
         previousApp = nil
         schedule(interval: 5)

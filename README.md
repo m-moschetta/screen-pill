@@ -41,6 +41,11 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   trascorso diviso per i passi completati (quello in corso conta metà), per i passi
   che restano. Compare dopo il primo passo completato, e solo per gli agenti che
   hanno una lista di passi.
+- **Dynamic Island**: sui Mac con il ritaglio della fotocamera, quando un agente
+  comincia a lavorare esce un'isola nera con quanti agenti lavorano e tra quanto
+  finisce il primo. Passandoci sopra con il mouse si apre con l'elenco; un clic su
+  una riga apre quella conversazione. Quando hanno finito tutti, rientra. Si toglie
+  dal menu con **Mostra nella Dynamic Island**.
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.
@@ -125,6 +130,9 @@ per questo è nella lista `--ignore` di default.
   dalla schermata (il resto continua a funzionare).
 - La stima del tempo è una media: se un passo è molto più lungo degli altri
   (una build, dei test), sbaglia per difetto finché quel passo non finisce.
+- L'isola è disegnata dall'app, non è una Live Activity di macOS (quelle si aprono
+  con un clic, non passandoci sopra). Può coprire le voci di menu più vicine al
+  ritaglio e sovrapporsi alle attività di sistema, che restano davanti.
 - Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
   la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
   ⌘ + trascina.
