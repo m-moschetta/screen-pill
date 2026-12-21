@@ -78,7 +78,7 @@ codesign --force --options runtime --entitlements "$ROOT/estensione/Estensione.e
 codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$APP"
 codesign --verify --deep --strict "$APP"
 
-(cd "$ROOT/dist" && ditto -c -k --keepParent "Schermo Agenti.app" SchermoAgenti.zip)
+(cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent "Schermo Agenti.app" SchermoAgenti.zip)
 rm -rf "$BUILD"
 echo "Pronta: $APP"
 echo "Zip:    $ROOT/dist/SchermoAgenti.zip"
