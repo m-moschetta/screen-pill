@@ -15,6 +15,7 @@
 
 import Cocoa
 import IOKit
+import ServiceManagement
 import IOKit.pwr_mgt
 
 // MARK: - Config
@@ -380,6 +381,24 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let logItem = NSMenuItem(title: "Apri il registro", action: #selector(openLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
+
+        // Come app (Schermo Agenti.app) si gestisce da sola; con install.sh ci pensa launchd.
+        if isAppBundle {
+            menu.addItem(.separator())
+            let login = NSMenuItem(title: "Apri al login", action: #selector(toggleLogin), keyEquivalent: "")
+            login.target = self
+            login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            menu.addItem(login)
+            let quit = NSMenuItem(title: "Esci da Schermo Agenti", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(quit)
+        }
+    }
+
+    @objc func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+            else { try SMAppService.mainApp.register() }
+        } catch { log("avvio al login non cambiato: \(error.localizedDescription)") }
     }
 
     /// Apre proprio quella sessione nell'app Claude, con il suo link interno
@@ -660,6 +679,9 @@ final class Controller: NSObject {
 
 // MARK: - Main
 
+/// Vero quando gira dentro Schermo Agenti.app (scaricata), falso con install.sh o da terminale.
+let isAppBundle = Bundle.main.bundleURL.pathExtension == "app"
+
 let cfg = Config.fromArgs()
 
 if cfg.statusOnly {
@@ -706,6 +728,27 @@ if CommandLine.arguments.contains("--menu") {
     }
     exit(0)
 }
+// Una sola copia alla volta (per esempio l'app e la versione di install.sh insieme).
+let lockDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Schermo Agenti")
+try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
+let lockFD = open(lockDir.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o644)
+if !cfg.preview && flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
+    log("Schermo Agenti è già in esecuzione: esco")
+    exit(0)
+}
+
+if isAppBundle {
+    // L'app scrive lo stesso registro della versione installata con install.sh.
+    let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log").path
+    freopen(logPath, "a", stderr)
+    // Al primo avvio si aggiunge agli elementi di login (si toglie dal menu).
+    if !CommandLine.arguments.contains("--no-login-item") && !UserDefaults.standard.bool(forKey: "loginItemConfigured") {
+        do { try SMAppService.mainApp.register(); log("aggiunta agli elementi di login") }
+        catch { log("elemento di login non aggiunto: \(error.localizedDescription)") }
+        UserDefaults.standard.set(true, forKey: "loginItemConfigured")
+    }
+}
+
 let controller = Controller(cfg: cfg)
 controller.start()
 signal(SIGTERM) { _ in NSCursor.unhide(); exit(0) }

@@ -1,3 +1,4 @@
 bin/
 *.png
 .DS_Store
+dist/
