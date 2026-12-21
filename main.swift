@@ -728,19 +728,37 @@ if CommandLine.arguments.contains("--menu") {
     }
     exit(0)
 }
+if isAppBundle {
+    // L'app scrive lo stesso registro della versione installata con install.sh.
+    let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log").path
+    freopen(logPath, "a", stderr)
+}
+
+// Anche le versioni precedenti di install.sh, prive del lock, usano questa etichetta.
+func launchAgentAttivo() -> Bool {
+    let processo = Process()
+    processo.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    processo.arguments = ["list", "local.schermo-agenti"]
+    let uscita = Pipe()
+    processo.standardOutput = uscita
+    processo.standardError = FileHandle.nullDevice
+    do { try processo.run() } catch { return false }
+    let dati = uscita.fileHandleForReading.readDataToEndOfFile()
+    processo.waitUntilExit()
+    return processo.terminationStatus == 0 &&
+        String(decoding: dati, as: UTF8.self).contains(#""PID" ="#)
+}
+
 // Una sola copia alla volta (per esempio l'app e la versione di install.sh insieme).
 let lockDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Schermo Agenti")
 try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
 let lockFD = open(lockDir.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o644)
-if !cfg.preview && flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
+if !cfg.preview && (flock(lockFD, LOCK_EX | LOCK_NB) != 0 || (isAppBundle && launchAgentAttivo())) {
     log("Schermo Agenti è già in esecuzione: esco")
     exit(0)
 }
 
 if isAppBundle {
-    // L'app scrive lo stesso registro della versione installata con install.sh.
-    let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log").path
-    freopen(logPath, "a", stderr)
     // Al primo avvio si aggiunge agli elementi di login (si toglie dal menu).
     if !CommandLine.arguments.contains("--no-login-item") && !UserDefaults.standard.bool(forKey: "loginItemConfigured") {
         do { try SMAppService.mainApp.register(); log("aggiunta agli elementi di login") }

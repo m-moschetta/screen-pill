@@ -9,6 +9,21 @@ Schermo Agenti copre lo schermo di nero e mostra soltanto, in grigio tenue, a ch
 punto è ogni agente. Quando hanno finito tutti, spegne lo schermo e il Mac torna
 a dormire da solo.
 
+## Scarica
+
+[Scarica Schermo Agenti per Mac](https://github.com/m-moschetta/schermo-agenti/releases/latest/download/SchermoAgenti.zip)
+
+L’app è universale (Apple Silicon e Intel) e richiede macOS 14.4 o successivo.
+
+1. Decomprimi lo ZIP e trascina **Schermo Agenti** in **Applicazioni**.
+2. L’app ha una firma locale, senza certificato Developer ID. Al primo avvio fai clic destro sull’app e scegli **Apri**. Se macOS la blocca, vai in **Impostazioni di Sistema → Privacy e sicurezza → Apri comunque**.
+
+In alternativa, se hai scaricato l’app da questa pagina e ti fidi della provenienza, puoi rimuovere l’attributo di quarantena dal Terminale con `xattr -dr com.apple.quarantine "/Applications/Schermo Agenti.app"`.
+
+Al primo avvio l’app si aggiunge agli elementi di login. Per rimuoverla, deseleziona **Apri al login** nel menu dell’icona sulla barra dei menu.
+
+Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa all’app.
+
 ## Cosa fa
 
 - **Schermata nera dopo 90 secondi senza toccare nulla**, se almeno un agente è al
