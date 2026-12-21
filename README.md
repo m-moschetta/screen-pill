@@ -45,7 +45,9 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   comincia a lavorare esce un'isola nera con quanti agenti lavorano e tra quanto
   finisce il primo. Passandoci sopra con il mouse si apre con l'elenco; un clic su
   una riga apre quella conversazione. Quando hanno finito tutti, rientra. Si toglie
-  dal menu con **Mostra nella Dynamic Island**.
+  dal menu con **Mostra nella Dynamic Island**. Da macOS 27.3, su Apple Silicon,
+  l'isola chiusa è una Live Activity di sistema: se c'è anche la musica, è macOS a
+  decidere come mostrarle insieme.
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.
@@ -65,8 +67,8 @@ Per Grok Build conta solo mentre l'app è aperta: il file è una copia che l'app
 
 ## Installazione
 
-Serve macOS 14.4 o successivo e gli strumenti da riga di comando di Xcode
-(`xcode-select --install`).
+L'app gira da macOS 14.4 in poi. Per compilarla serve Xcode 27.3 o successivo,
+perché l'attività nella Dynamic Island usa l'SDK di macOS 27.3.
 
 ```bash
 git clone https://github.com/m-moschetta/schermo-agenti.git
@@ -74,7 +76,9 @@ cd schermo-agenti
 ./install.sh
 ```
 
-`install.sh` compila l'app e la fa partire a ogni login. Per cambiare i tempi:
+`install.sh` compila l'app, la mette in **Applicazioni** e la avvia; da lì si apre da
+sola a ogni login. Se avevi la versione 1.1 o precedente installata così, toglie il
+vecchio LaunchAgent. Per cambiare i tempi (restano salvati):
 
 ```bash
 ./install.sh --idle 120 --off-after 60
@@ -96,7 +100,7 @@ Il registro è in `~/Library/Logs/schermo-agenti.log`.
 
 ### Prove senza installare
 
-Prima `swiftc -O *.swift -o bin/schermo-agenti` (lo fa anche `install.sh`), poi:
+Prima `mkdir -p bin && swiftc -O *.swift estensione/Attributi.swift -o bin/schermo-agenti`, poi:
 
 ```bash
 ./bin/schermo-agenti --status            # stato degli agenti e stima, nel terminale
@@ -130,9 +134,14 @@ per questo è nella lista `--ignore` di default.
   dalla schermata (il resto continua a funzionare).
 - La stima del tempo è una media: se un passo è molto più lungo degli altri
   (una build, dei test), sbaglia per difetto finché quel passo non finisce.
-- L'isola è disegnata dall'app, non è una Live Activity di macOS (quelle si aprono
-  con un clic, non passandoci sopra). Può coprire le voci di menu più vicine al
-  ritaglio e sovrapporsi alle attività di sistema, che restano davanti.
+- Nella Dynamic Island c'è posto per poche attività. Se è già occupata, per esempio
+  da un video in riproduzione e da un'altra attività di sistema, macOS può non
+  mostrare quella degli agenti. L'elenco al passaggio del mouse funziona comunque,
+  e il conteggio resta nella barra dei menu.
+- L'elenco al passaggio del mouse lo disegna l'app, perché le attività di sistema si
+  aprono solo con un clic. Prima di macOS 27.3 e sui Mac Intel è disegnata dall'app
+  anche l'isola chiusa: può sovrapporsi alle attività di sistema.
+- L'isola può coprire le voci di menu più vicine al ritaglio.
 - Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
   la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
   ⌘ + trascina.

@@ -29,7 +29,8 @@ struct Config {
 
     static func fromArgs() -> Config {
         var c = Config()
-        var args = Array(CommandLine.arguments.dropFirst())
+        // Prima le opzioni salvate da install.sh, poi quelle della riga di comando.
+        var args = (UserDefaults.standard.stringArray(forKey: "opzioni") ?? []) + CommandLine.arguments.dropFirst()
         while !args.isEmpty {
             let a = args.removeFirst()
             switch a {
@@ -591,6 +592,12 @@ final class Controller: NSObject {
         }
         setUpIsland()
         refresh()
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            NSCursor.unhide()
+            self?.island?.shutdown()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             let w = self?.menuBar?.item.button?.window
             log("icona nella barra dei menu: \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
@@ -604,6 +611,17 @@ final class Controller: NSObject {
             let a = self.views.first?.agents ?? []
             self.hide(); self.show(agents: a)
         }
+    }
+
+    /// Link dall'attività nativa: schermoagenti://agente?nome=…&fonte=…
+    /// Apre solo agenti che conosciamo: il link non contiene mai un indirizzo da aprire.
+    @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let c = URLComponents(string: text), c.host == "agente" else { return }
+        let q = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        guard let name = q["nome"], !name.isEmpty,
+              let a = reader.read().first(where: { String($0.name.prefix(60)) == name && $0.source == q["fonte"] }) else { return }
+        openAgent(a)
     }
 
     func setUpIsland() {
@@ -783,6 +801,11 @@ if CommandLine.arguments.contains("--menu") {
     }
     exit(0)
 }
+// --remove-login-item: toglie l'app dagli elementi di login ed esce (lo usa uninstall.sh).
+if CommandLine.arguments.contains("--remove-login-item") {
+    try? SMAppService.mainApp.unregister()
+    exit(0)
+}
 if isAppBundle {
     // L'app scrive lo stesso registro della versione installata con install.sh.
     let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log").path
@@ -824,5 +847,9 @@ if isAppBundle {
 
 let controller = Controller(cfg: cfg)
 controller.start()
-signal(SIGTERM) { _ in NSCursor.unhide(); exit(0) }
+// Uscita ordinata anche con kill: chiude l'attività nativa.
+signal(SIGTERM, SIG_IGN)
+let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+sigterm.setEventHandler { NSApp.terminate(nil) }
+sigterm.resume()
 app.run()

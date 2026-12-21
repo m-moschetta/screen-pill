@@ -1,6 +1,16 @@
 #!/bin/zsh
-# Ferma Schermo Agenti e lo toglie dall'avvio automatico.
-LABEL="local.schermo-agenti"
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"
-echo "Disinstallato."
+# Toglie Schermo Agenti: elementi di login, app e, se c'è ancora, il vecchio LaunchAgent.
+DEST="/Applications/Schermo Agenti.app"
+OLD="$HOME/Library/LaunchAgents/local.schermo-agenti.plist"
+if [[ -d "$DEST" ]]; then
+  "$DEST/Contents/MacOS/Schermo Agenti" --remove-login-item
+  pkill -TERM -f "^$DEST/Contents/MacOS/" 2>/dev/null
+  sleep 2
+  rm -rf "$DEST"
+fi
+if [[ -f "$OLD" ]]; then
+  launchctl bootout "gui/$(id -u)/local.schermo-agenti" 2>/dev/null
+  rm "$OLD"
+fi
+defaults delete io.github.m-moschetta.schermo-agenti 2>/dev/null
+echo "Disinstallata."

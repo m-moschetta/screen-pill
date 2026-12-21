@@ -5,10 +5,11 @@
 // il primo. Passandoci sopra con il mouse si apre con l'elenco degli agenti;
 // un clic su una riga apre quella conversazione. Quando finiscono tutti, rientra.
 //
-// Non usa le Live Activity di macOS 27.3: quelle si aprono con un clic (non al
-// passaggio del mouse), partono solo da un'app in primo piano e durano al massimo
-// 8 ore. La finestra sta un livello sotto l'isola di sistema: se si sovrappongono,
-// davanti resta quella di macOS.
+// Da macOS 27.3 la pillola chiusa è un'attività nativa (systempill.swift), così macOS
+// la fa convivere con Musica, timer e le altre. Le attività native però si aprono solo
+// con un clic: l'elenco al passaggio del mouse resta nostro, in una finestra che sta un
+// livello sotto l'isola di sistema. Dove l'attività nativa non c'è, disegniamo anche la
+// pillola.
 
 import Cocoa
 import SwiftUI
@@ -62,6 +63,8 @@ final class IslandModel: ObservableObject {
     @Published var phase: Phase = .hidden
     @Published var agents: [Agent] = []
     @Published var geometry: IslandGeometry
+    /// La pillola chiusa la disegna macOS: la nostra resta invisibile finché non si apre.
+    @Published var systemPill = false
 
     init(geometry: IslandGeometry) { self.geometry = geometry }
 
@@ -101,6 +104,7 @@ struct IslandView: View {
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .shadow(color: .black.opacity(model.phase == .open ? 0.35 : 0), radius: 14, y: 6)
+        .opacity(model.systemPill && model.phase != .open ? 0 : 1)
         .padding(.top, IslandGeometry.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
@@ -132,13 +136,15 @@ struct IslandView: View {
                 Text(model.busy.isEmpty ? "Tutto finito" : "\(model.busy.count) al lavoro")
                     .foregroundStyle(.white.opacity(0.9))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: g.cutout.width)
+                // Al centro c'è il ritaglio e, se è nativa, tutta la pillola di macOS.
+                Color.clear.frame(width: g.cutout.width + (model.systemPill ? 2 * IslandGeometry.side : 0))
                 Text(soonest(model.busy).map { "~\(durationText($0.remaining)) liberi" } ?? "")
                     .foregroundStyle(islandGreen)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .font(.system(size: 12, weight: .semibold).monospacedDigit())
             .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .padding(.horizontal, 20)
             .frame(height: g.barHeight)
             .padding(.bottom, 6)
@@ -151,25 +157,27 @@ struct IslandView: View {
     }
 }
 
+/// Riga di dettaglio breve: app, passi fatti, passo in corso.
+func rowDetail(_ a: Agent) -> String {
+    var parts = [a.source]
+    if a.isBusy, let p = a.plan, !p.allDone {
+        parts.append("\(p.completed)/\(p.total)")
+        if let c = p.current { parts.append(c) }
+    } else if let n = a.note { parts.append(n) }
+    if parts.count == 1 && !a.project.isEmpty { parts.append(a.project) }
+    return parts.joined(separator: " · ")
+}
+
+/// Tempo a destra: tra quanto finisce, altrimenti da quanto lavora.
+func rowTime(_ a: Agent) -> String {
+    if let e = estimate(a) { return "~\(durationText(e.remaining, short: true))" }
+    return a.isBusy ? durationText(Date().timeIntervalSince(a.since), short: true) : "finito"
+}
+
 private struct IslandRow: View {
     let agent: Agent
     let action: () -> Void
     @State private var hovering = false
-
-    private var detail: String {
-        var parts = [agent.source]
-        if agent.isBusy, let p = agent.plan, !p.allDone {
-            parts.append("\(p.completed)/\(p.total)")
-            if let c = p.current { parts.append(c) }
-        } else if let n = agent.note { parts.append(n) }
-        if parts.count == 1 && !agent.project.isEmpty { parts.append(agent.project) }
-        return parts.joined(separator: " · ")
-    }
-
-    private var trailing: String {
-        if let e = estimate(agent) { return "~\(durationText(e.remaining, short: true))" }
-        return agent.isBusy ? durationText(Date().timeIntervalSince(agent.since), short: true) : "finito"
-    }
 
     var body: some View {
         Button(action: action) {
@@ -193,11 +201,11 @@ private struct IslandRow: View {
                 .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(agent.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(agent.isBusy ? 0.95 : 0.55))
-                    Text(detail).font(.system(size: 11)).foregroundStyle(.white.opacity(agent.isBusy ? 0.55 : 0.35))
+                    Text(rowDetail(agent)).font(.system(size: 11)).foregroundStyle(.white.opacity(agent.isBusy ? 0.55 : 0.35))
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(trailing).font(.system(size: 12, weight: .medium).monospacedDigit())
+                Text(rowTime(agent)).font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white.opacity(agent.isBusy ? 0.7 : 0.35))
             }
             .padding(.horizontal, 10)
@@ -238,23 +246,39 @@ final class Island {
     private var suspended = false
     private var agents: [Agent] = []
     private static var loggedOpen = false
+    private var pill = makeSystemPill()
+    private var waitExit = false          // dopo un clic sulla pillola nativa, aspetta che il mouse esca
 
     init() {
+        pill?.onUnavailable = { [weak self] in
+            guard let self else { return }
+            log("attività nativa non disponibile: la pillola la disegna l'app")
+            self.pill = nil
+            self.model?.systemPill = false
+        }
         rebuild()
         // Movimenti del mouse: fuori dalla nostra finestra (globale) e dentro (locale).
         let events: NSEvent.EventTypeMask = [.mouseMoved]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in self?.pointerMoved(to: NSEvent.mouseLocation) }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] e in self?.pointerMoved(to: NSEvent.mouseLocation); return e }) { monitors.append(m) }
+        // Un clic sulla pillola nativa apre quella di macOS: la nostra si fa da parte.
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] _ in self?.pillClicked(at: NSEvent.mouseLocation) }) { monitors.append(m) }
     }
 
-    deinit { monitors.forEach(NSEvent.removeMonitor); refreshTimer?.invalidate(); panel?.orderOut(nil) }
+    deinit { monitors.forEach(NSEvent.removeMonitor); refreshTimer?.invalidate(); pill?.end(wait: false); panel?.orderOut(nil) }
 
-    /// Ricrea la finestra quando cambiano gli schermi.
+    /// Chiude l'attività nativa prima di uscire.
+    func shutdown() { pill?.end(wait: true) }
+
+    /// Ricrea la finestra quando cambiano gli schermi. macOS avvisa anche quando cambia
+    /// solo il Dock: se il ritaglio è rimasto dov'era, non si tocca niente.
     func rebuild() {
+        if let model, model.geometry == IslandGeometry.current() { return }
         cancelPending(); stopRefreshing()
         panel?.orderOut(nil); panel = nil; model = nil
-        guard let g = IslandGeometry.current() else { return }
+        guard let g = IslandGeometry.current() else { pill?.end(wait: false); return }
         let m = IslandModel(geometry: g)
+        m.systemPill = pill != nil
         let size = IslandGeometry.panel
         let frame = NSRect(x: g.centerX - size.width / 2, y: g.screenFrame.maxY - size.height, width: size.width, height: size.height)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -276,6 +300,8 @@ final class Island {
         p.contentView = v
         p.setFrame(frame, display: true)
         model = m; panel = p
+        // Visibile anche a vuoto: senza una finestra macOS rifiuta l'attività nativa.
+        if pill != nil && !suspended { p.orderFrontRegardless() }
         update(agents)
     }
 
@@ -284,6 +310,7 @@ final class Island {
         agents = list
         guard let model, let panel else { return }
         if suspended { return }
+        pill?.sync(list)
         let working = list.contains { $0.isBusy }
         if model.phase == .open {
             withAnimation(animation(.spring(response: 0.35, dampingFraction: 0.9))) { model.agents = list }
@@ -296,7 +323,7 @@ final class Island {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.suspended, model.phase == .hidden else { return }
                 withAnimation(self.animation(.spring(response: 0.55, dampingFraction: 0.62))) { model.phase = .compact }
-                log("isola entrata: \(list.filter { $0.isBusy }.count) agenti al lavoro")
+                if self.pill == nil { log("isola entrata: \(list.filter { $0.isBusy }.count) agenti al lavoro") }
             }
         } else if !working && model.phase == .compact {
             retract()
@@ -314,7 +341,10 @@ final class Island {
             panel?.ignoresMouseEvents = true
             panel?.orderOut(nil)
             model?.phase = .hidden
-        } else { update(agents) }
+        } else {
+            if pill != nil { panel?.orderFrontRegardless() }
+            update(agents)
+        }
     }
 
     /// Apre al passaggio del mouse, chiude quando se ne va (con un attimo di tolleranza).
@@ -325,6 +355,7 @@ final class Island {
         var zone = model.phase == .open ? rect.insetBy(dx: -8, dy: -8) : rect
         zone.size.height = model.geometry.screenFrame.maxY + 1 - zone.minY
         let inside = zone.contains(p)
+        if waitExit { if inside { return }; waitExit = false }
         if model.phase == .open { panel.ignoresMouseEvents = !rect.contains(p) }
 
         let wantOpen = inside
@@ -337,6 +368,15 @@ final class Island {
         }
         pending = work; pendingOpen = wantOpen
         DispatchQueue.main.asyncAfter(deadline: .now() + (wantOpen ? 0.07 : 0.22), execute: work)
+    }
+
+    func pillClicked(at p: NSPoint) {
+        guard let model, pill != nil, model.phase != .hidden else { return }
+        var zone = model.geometry.rect(.compact, rows: 0)
+        zone.size.height = model.geometry.screenFrame.maxY + 1 - zone.minY
+        guard zone.contains(p) else { return }
+        cancelPending(); close()
+        waitExit = true
     }
 
     private func open() {
@@ -367,7 +407,9 @@ final class Island {
     private func retract() {
         guard let model, let panel else { return }
         withAnimation(animation(.spring(response: 0.38, dampingFraction: 0.9))) { model.phase = .hidden }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if model.phase == .hidden { panel.orderOut(nil) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if model.phase == .hidden && self?.pill == nil { panel.orderOut(nil) }
+        }
     }
 
     private func animation(_ a: Animation) -> Animation {

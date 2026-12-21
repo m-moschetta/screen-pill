@@ -1,36 +1,36 @@
 #!/bin/zsh
-# Compila Schermo Agenti e lo fa partire a ogni login (LaunchAgent utente).
-# Opzioni passate qui finiscono al programma, es: ./install.sh --idle 120 --off-after 60
+# Compila Schermo Agenti, la mette in Applicazioni e la avvia. Si apre da sola al login
+# (si toglie dal suo menu). Le opzioni passate qui restano salvate,
+# es: ./install.sh --idle 120 --off-after 60
 set -e
 DIR="${0:A:h}"
-LABEL="local.schermo-agenti"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+ID="io.github.m-moschetta.schermo-agenti"
+DEST="/Applications/Schermo Agenti.app"
+OLD="$HOME/Library/LaunchAgents/local.schermo-agenti.plist"
 
-mkdir -p "$DIR/bin"
-swiftc -O "$DIR"/*.swift -o "$DIR/bin/schermo-agenti"
+"$DIR/scripts/make-app.sh"
 
-ARGS=""
-for a in "$@"; do ARGS="$ARGS<string>$a</string>"; done
+# Fino alla 1.1 girava come LaunchAgent. Ora è un'app: serve per l'attività nativa.
+if [[ -f "$OLD" ]]; then
+  launchctl bootout "gui/$(id -u)/local.schermo-agenti" 2>/dev/null || true
+  # bootout è asincrono: aspetta che il servizio vecchio sia sparito.
+  for i in {1..20}; do launchctl print "gui/$(id -u)/local.schermo-agenti" >/dev/null 2>&1 || break; sleep 0.5; done
+  rm "$OLD"
+fi
 
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array><string>$DIR/bin/schermo-agenti</string>$ARGS</array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>LimitLoadToSessionType</key><string>Aqua</string>
-  <key>ProcessType</key><string>Interactive</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/schermo-agenti.log</string>
-</dict>
-</plist>
-EOF
+# Chiude la copia in esecuzione, se c'è, e la sostituisce.
+pkill -TERM -f "^$DEST/Contents/MacOS/" 2>/dev/null || true
+for i in {1..20}; do pgrep -f "^$DEST/Contents/MacOS/" >/dev/null || break; sleep 0.3; done
+rm -rf "$DEST"
+mv "$DIR/dist/Schermo Agenti.app" "$DEST"
 
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-# bootout è asincrono: aspetta che il servizio vecchio sia sparito.
-for i in {1..20}; do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 0.5; done
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "Installato. Log: ~/Library/Logs/schermo-agenti.log"
+if (( $# )); then
+  defaults write "$ID" opzioni -array "$@"
+else
+  defaults delete "$ID" opzioni 2>/dev/null || true
+fi
+
+# macOS accetta l'attività nativa solo da un'app registrata.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
+open -g "$DEST"
+echo "Installata in $DEST. Log: ~/Library/Logs/schermo-agenti.log"
