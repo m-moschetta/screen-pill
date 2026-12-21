@@ -7,7 +7,7 @@ LABEL="local.schermo-agenti"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 mkdir -p "$DIR/bin"
-swiftc -O "$DIR/main.swift" -o "$DIR/bin/schermo-agenti"
+swiftc -O "$DIR"/*.swift -o "$DIR/bin/schermo-agenti"
 
 ARGS=""
 for a in "$@"; do ARGS="$ARGS<string>$a</string>"; done

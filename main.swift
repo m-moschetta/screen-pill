@@ -115,6 +115,10 @@ struct Agent {
     var project: String
     var plan: PlanSummary?
     var hostSessionId: String? = nil   // id della sessione nell'app Claude (local_…)
+    var source = "Claude"              // Claude, Codex, Droid, Antigravity
+    var appBundle: String? = nil       // app da aprire al clic, per gli agenti non Claude
+    var openLink: String? = nil        // link che apre proprio questa conversazione
+    var note: String? = nil            // dettaglio quando manca la lista dei passi
     var isBusy: Bool { status == "busy" }
 }
 
@@ -122,8 +126,14 @@ final class AgentReader {
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private var planCache: [String: (stamp: String, plan: PlanSummary?)] = [:]
     private var pathCache: [String: URL] = [:]
+    private let others = OtherAgentsReader()
 
+    /// Tutti gli agenti: sessioni Claude Code, più Codex, Droid e Antigravity.
     func read(withPlans: Bool = true) -> [Agent] {
+        readClaude(withPlans: withPlans) + others.read()
+    }
+
+    private func readClaude(withPlans: Bool) -> [Agent] {
         let dir = home.appendingPathComponent(".claude/sessions")
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
         var agents: [Agent] = []
@@ -245,6 +255,8 @@ func detailLine(_ a: Agent) -> String {
     if let p = a.plan, !(a.isBusy && p.allDone) {
         detail = "\(progressBar(p))  \(p.completed)/\(p.total)"
         if a.isBusy, let cur = p.current { detail += "  ·  \(cur)" }
+    } else if let n = a.note {
+        detail = n
     }
     let state = a.isBusy ? "in corso \(agoText(a.since))" : (a.status == "idle" ? "finito \(agoText(a.since))" : a.status)
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
@@ -306,8 +318,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         func add(_ a: Agent) {
             let mi = NSMenuItem(title: a.name, action: #selector(openSession(_:)), keyEquivalent: "")
             mi.target = self
-            mi.representedObject = a.hostSessionId
-            mi.subtitle = (a.project.isEmpty ? "" : "\(a.project)  ·  ") + detailLine(a)
+            var info = ["bundle": a.appBundle ?? "com.anthropic.claudefordesktop"]
+            if let l = clickLink(a) { info["link"] = l }
+            mi.representedObject = info
+            mi.subtitle = ([a.source, a.project].filter { !$0.isEmpty }.joined(separator: " · ")) + "  ·  " + detailLine(a)
             let dot = NSImage(systemSymbolName: a.isBusy ? "circle.fill" : "checkmark.circle", accessibilityDescription: nil)
             mi.image = dot?.withSymbolConfiguration(.init(paletteColors: [a.isBusy ? .systemGreen : .secondaryLabelColor]))
             menu.addItem(mi)
@@ -333,13 +347,22 @@ final class MenuBar: NSObject, NSMenuDelegate {
     /// Apre proprio quella sessione nell'app Claude, con il suo link interno
     /// claude://code/continue?session=local_…  Senza id valido apre solo l'app.
     @objc func openSession(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String,
-           id.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil,
-           let url = URL(string: "claude://code/continue?session=\(id)&source=desktop_action") {
+        let info = sender.representedObject as? [String: String] ?? [:]
+        if let link = info["link"], let url = URL(string: link) {
             NSWorkspace.shared.open(url)
-        } else if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+        } else if let bundle = info["bundle"], let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
             NSWorkspace.shared.openApplication(at: app, configuration: .init())
         }
+    }
+
+    /// Link che apre la conversazione: per Claude il suo claude://code/continue?session=local_…,
+    /// per gli altri quello che il lettore ha trovato (es. codex://threads/<id>).
+    func clickLink(_ a: Agent) -> String? {
+        if a.source == "Claude" {
+            guard let id = a.hostSessionId, id.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { return nil }
+            return "claude://code/continue?session=\(id)&source=desktop_action"
+        }
+        return a.openLink
     }
     @objc func showNow() { onShowNow?() }
     @objc func openLog() {
@@ -392,7 +415,8 @@ final class StatusView: NSView {
                                         : (a.status == "idle" ? gray(0.25) : NSColor(red: 0.55, green: 0.40, blue: 0.15, alpha: 1))
             let title = NSMutableAttributedString(attributedString: attr("●  ", 13, dot))
             title.append(attr(a.name, 17, gray(a.isBusy ? 0.60 : 0.38), .medium))
-            if !a.project.isEmpty { title.append(attr("   \(a.project)", 12, gray(0.26))) }
+            let tag = [a.source, a.project].filter { !$0.isEmpty }.joined(separator: " · ")
+            title.append(attr("   \(tag)", 12, gray(0.26)))
             lines.append((title, 22))
 
             lines.append((attr("    " + detailLine(a), 13, gray(0.42)), 3))
@@ -575,7 +599,7 @@ if cfg.statusOnly {
     print("inattivo da \(Int(systemIdleSeconds()))s")
     print("blocchi schermo legittimi: \(legitimateDisplayHolders(ignore: cfg.ignore))")
     for a in agents {
-        var s = "[\(a.status)] \(a.name) (\(a.project))"
+        var s = "[\(a.status)] \(a.source) · \(a.name) (\(a.project))"
         if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
         print(s)
     }
@@ -608,7 +632,7 @@ if CommandLine.arguments.contains("--menu") {
     if let c = CommandLine.arguments.firstIndex(of: "--click"), c + 1 < CommandLine.arguments.count,
        let item = m.items.first(where: { $0.title == CommandLine.arguments[c + 1] }), let action = item.action {
         NSApp.sendAction(action, to: item.target, from: item)
-        print("cliccato: \(item.title) → \(item.representedObject ?? "nessun id")")
+        print("cliccato: \(item.title) → \(String(describing: item.representedObject))")
     }
     exit(0)
 }

@@ -1,7 +1,7 @@
 # Schermo Agenti
 
 Un salvaschermo nero per i Mac con display OLED, pensato per chi lascia lavorare
-gli agenti di [Claude Code](https://claude.com/claude-code) mentre si allontana.
+gli agenti (Claude Code, Codex, Droid, Antigravity, Grok Build) mentre si allontana.
 
 Mentre un agente lavora, il Mac resta sveglio. Il guaio è che spesso resta acceso
 anche lo schermo, e senza salvaschermo. Su un OLED il nero significa pixel spenti:
@@ -23,8 +23,18 @@ a dormire da solo.
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.
 
-Gli agenti sono le sessioni di Claude Code sul Mac (app desktop e terminale).
-L'avanzamento è la lista di attività che l'app Claude mostra sotto i messaggi.
+Gli agenti che legge, tutti in locale:
+
+| Agente | Da dove | Avanzamento | Clic nel menu |
+|---|---|---|---|
+| Claude Code (app e terminale) | `~/.claude/sessions`, transcript in `~/.claude/projects` | la lista di attività sotto i messaggi | apre proprio quella sessione |
+| Codex | `~/.codex/sessions` | il piano a passi (`update_plan`) | apre la conversazione (`codex://threads/…`) |
+| Droid (Factory) | `~/.factory/sessions` | la lista `TodoWrite` | apre l'app Factory |
+| Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | `task.md` dell'agente, altrimenti i passi fatti | apre Antigravity |
+| Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (bacheca attività) | le sotto-attività | apre Grok Build |
+
+Un agente "al lavoro" che non scrive niente da 15 minuti viene considerato fermo.
+Per Grok Build conta solo mentre l'app è aperta: il file è una copia che l'app tiene aggiornata.
 
 ## Installazione
 
@@ -59,6 +69,8 @@ Il registro è in `~/Library/Logs/schermo-agenti.log`.
 
 ### Prove senza installare
 
+Prima `swiftc -O *.swift -o bin/schermo-agenti` (lo fa anche `install.sh`), poi:
+
 ```bash
 ./bin/schermo-agenti --status            # stato degli agenti nel terminale
 ./bin/schermo-agenti --menu              # il menu della barra, come testo
@@ -84,9 +96,10 @@ per questo è nella lista `--ignore` di default.
 
 - **La schermata nera non blocca il Mac**: al ritorno non chiede la password.
   La chiede di nuovo quando lo schermo si spegne davvero.
-- Legge file interni dell'app Claude (`~/.claude/sessions/*.json` e i transcript in
-  `~/.claude/projects/`) e usa il suo link `claude://code/continue?session=…`.
-  Non sono interfacce documentate: un aggiornamento di Claude può romperle.
+- Legge file interni di Claude, Codex, Droid, Antigravity e Grok Build e usa i link
+  `claude://code/continue?session=…` e `codex://threads/…`. Non sono interfacce
+  documentate: un aggiornamento di quelle app può far sparire i loro agenti
+  dalla schermata (il resto continua a funzionare).
 - Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
   la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
   ⌘ + trascina.
