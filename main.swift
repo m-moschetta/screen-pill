@@ -1,0 +1,618 @@
+// Schermo Agenti — salvaschermo nero per display OLED.
+//
+// Quando il Mac resta inattivo e ci sono sessioni di Claude Code al lavoro,
+// copre gli schermi di nero (pixel OLED spenti) e mostra solo, in grigio tenue,
+// a che punto è ogni agente. Il blocco di testo si sposta ogni minuto per non
+// marchiare il pannello. Quando nessun agente lavora più, spegne lo schermo
+// (pmset displaysleepnow), così il Mac può tornare a dormire normalmente.
+//
+// Opzioni:
+//   --idle SEC        secondi di inattività prima di intervenire (default 90)
+//   --off-after SEC   con tutti gli agenti fermi, spegni lo schermo dopo SEC (default 90)
+//   --ignore A,B      processi il cui blocco dello schermo va ignorato (default Antigravity)
+//   --preview         mostra subito la schermata (per provarla), poi resta in ascolto
+//   --status          stampa lo stato degli agenti ed esce
+
+import Cocoa
+import IOKit
+import IOKit.pwr_mgt
+
+// MARK: - Config
+
+struct Config {
+    var idle: Double = 90
+    var offAfter: Double = 90
+    var ignore: [String] = ["Antigravity"]
+    var preview = false
+    var statusOnly = false
+
+    static func fromArgs() -> Config {
+        var c = Config()
+        var args = Array(CommandLine.arguments.dropFirst())
+        while !args.isEmpty {
+            let a = args.removeFirst()
+            switch a {
+            case "--idle": if let v = args.first.flatMap(Double.init) { c.idle = v; args.removeFirst() }
+            case "--off-after": if let v = args.first.flatMap(Double.init) { c.offAfter = v; args.removeFirst() }
+            case "--ignore":
+                if let v = args.first {
+                    c.ignore = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    args.removeFirst()
+                }
+            case "--preview": c.preview = true
+            case "--status": c.statusOnly = true
+            default: break
+            }
+        }
+        return c
+    }
+}
+
+func log(_ s: String) {
+    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    FileHandle.standardError.write("\(f.string(from: Date())) \(s)\n".data(using: .utf8)!)
+}
+
+// MARK: - Inattività e blocchi dello schermo
+
+func systemIdleSeconds() -> Double {
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+    guard service != 0 else { return 0 }
+    defer { IOObjectRelease(service) }
+    guard let v = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue() as? NSNumber else { return 0 }
+    return v.doubleValue / 1_000_000_000
+}
+
+/// Processi (esclusi quelli ignorati e noi stessi) che tengono acceso lo schermo
+/// per un motivo legittimo, per esempio un video in riproduzione.
+func legitimateDisplayHolders(ignore: [String]) -> [String] {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    p.arguments = ["-g", "assertions"]
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return [] }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    let text = String(decoding: data, as: UTF8.self)
+    let me = ProcessInfo.processInfo.processIdentifier
+    var holders: [String] = []
+    for line in text.split(separator: "\n") {
+        guard line.contains("NoDisplaySleepAssertion") || line.contains("PreventUserIdleDisplaySleep") else { continue }
+        // "   pid 17739(Antigravity): [0x...] 89:37:18 NoDisplaySleepAssertion named: ..."
+        guard let r = line.range(of: "pid ") else { continue }
+        let rest = line[r.upperBound...]
+        guard let open = rest.firstIndex(of: "("), let close = rest.firstIndex(of: ")") else { continue }
+        let pid = Int32(rest[..<open]) ?? -1
+        let name = String(rest[rest.index(after: open)..<close])
+        if pid == me || ignore.contains(where: { name.localizedCaseInsensitiveContains($0) }) { continue }
+        holders.append(name)
+    }
+    return holders
+}
+
+func displaySleepNow() {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    p.arguments = ["displaysleepnow"]
+    try? p.run()
+    p.waitUntilExit()
+}
+
+// MARK: - Stato degli agenti
+
+struct PlanSummary {
+    var total: Int
+    var completed: Int
+    var current: String?
+    var allDone: Bool { total > 0 && completed >= total }
+}
+
+struct Agent {
+    var name: String
+    var status: String          // busy, idle, …
+    var since: Date
+    var project: String
+    var plan: PlanSummary?
+    var hostSessionId: String? = nil   // id della sessione nell'app Claude (local_…)
+    var isBusy: Bool { status == "busy" }
+}
+
+final class AgentReader {
+    private let home = FileManager.default.homeDirectoryForCurrentUser
+    private var planCache: [String: (stamp: String, plan: PlanSummary?)] = [:]
+    private var pathCache: [String: URL] = [:]
+
+    func read(withPlans: Bool = true) -> [Agent] {
+        let dir = home.appendingPathComponent(".claude/sessions")
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
+        var agents: [Agent] = []
+        for f in files where f.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: f),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let pid = o["pid"] as? Int else { continue }
+            // Solo sessioni il cui processo è ancora vivo.
+            if kill(pid_t(pid), 0) != 0 && errno != EPERM { continue }
+            let sessionId = o["sessionId"] as? String ?? ""
+            let cwd = o["cwd"] as? String ?? ""
+            let status = o["status"] as? String ?? "?"
+            let ms = (o["statusUpdatedAt"] as? Double) ?? (o["updatedAt"] as? Double) ?? 0
+            var a = Agent(name: (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Sessione senza titolo",
+                          status: status,
+                          since: Date(timeIntervalSince1970: ms / 1000),
+                          project: (cwd as NSString).lastPathComponent,
+                          plan: nil)
+            a.hostSessionId = o["hostSessionId"] as? String
+            if withPlans, let url = transcript(sessionId: sessionId, cwd: cwd) { a.plan = plan(at: url) }
+            agents.append(a)
+        }
+        return agents
+    }
+
+    private func transcript(sessionId: String, cwd: String) -> URL? {
+        guard !sessionId.isEmpty else { return nil }
+        if let u = pathCache[sessionId] { return u }
+        let projects = home.appendingPathComponent(".claude/projects")
+        let slug = String(cwd.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        let guess = projects.appendingPathComponent(slug).appendingPathComponent(sessionId + ".jsonl")
+        if FileManager.default.fileExists(atPath: guess.path) { pathCache[sessionId] = guess; return guess }
+        if let dirs = try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil) {
+            for d in dirs {
+                let u = d.appendingPathComponent(sessionId + ".jsonl")
+                if FileManager.default.fileExists(atPath: u.path) { pathCache[sessionId] = u; return u }
+            }
+        }
+        return nil
+    }
+
+    /// Ricostruisce la lista attività (quella che l'app mostra sotto i messaggi)
+    /// dalle ultime chiamate update_plan / wrap_up nella coda del transcript.
+    private func plan(at url: URL) -> PlanSummary? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let stamp = "\(size)-\(mtime)"
+        if let c = planCache[url.path], c.stamp == stamp { return c.plan }
+
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        let window: UInt64 = 6_000_000
+        let start = size > window ? size - window : 0
+        try? fh.seek(toOffset: start)
+        let data = (try? fh.readToEnd()) ?? Data()
+        let text = String(decoding: data, as: UTF8.self)
+
+        var items: [(content: String, status: String)] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("update_plan") || line.contains("wrap_up") else { continue }
+            guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  o["type"] as? String == "assistant",
+                  let msg = o["message"] as? [String: Any],
+                  let content = msg["content"] as? [[String: Any]] else { continue }
+            for c in content where c["type"] as? String == "tool_use" {
+                let name = c["name"] as? String ?? ""
+                let input = c["input"] as? [String: Any] ?? [:]
+                if name.hasSuffix("update_plan") {
+                    if let list = input["items"] as? [[String: Any]] {
+                        items = list.map { ($0["content"] as? String ?? "", $0["status"] as? String ?? "pending") }
+                    }
+                    if input["advance"] as? Bool == true {
+                        if let i = items.firstIndex(where: { $0.status == "in_progress" }) {
+                            items[i].status = "completed"
+                            if let j = items[(i + 1)...].firstIndex(where: { $0.status == "pending" }) { items[j].status = "in_progress" }
+                        } else if let j = items.firstIndex(where: { $0.status == "pending" }) {
+                            items[j].status = "in_progress"
+                        }
+                    }
+                    for n in (input["done"] as? [Int]) ?? [] where n >= 1 && n <= items.count { items[n - 1].status = "completed" }
+                    if let n = input["start"] as? Int, n >= 1, n <= items.count {
+                        for k in items.indices where items[k].status == "in_progress" { items[k].status = "pending" }
+                        items[n - 1].status = "in_progress"
+                    }
+                } else if name.hasSuffix("wrap_up") {
+                    for k in items.indices { items[k].status = "completed" }
+                }
+            }
+        }
+        let result: PlanSummary? = items.isEmpty ? nil : PlanSummary(
+            total: items.count,
+            completed: items.filter { $0.status == "completed" }.count,
+            current: items.first(where: { $0.status == "in_progress" })?.content
+                ?? items.first(where: { $0.status == "pending" })?.content)
+        planCache[url.path] = (stamp, result)
+        return result
+    }
+}
+
+// MARK: - Testi condivisi
+
+func agoText(_ d: Date) -> String {
+    let s = max(0, Int(Date().timeIntervalSince(d)))
+    if s < 60 { return "da meno di un minuto" }
+    if s < 3600 { return "da \(s / 60) min" }
+    return "da \(s / 3600) h \((s % 3600) / 60) min"
+}
+
+func progressBar(_ p: PlanSummary) -> String {
+    let n = min(p.total, 12)
+    let filled = p.total == 0 ? 0 : Int((Double(p.completed) / Double(p.total) * Double(n)).rounded())
+    return String(repeating: "▰", count: filled) + String(repeating: "▱", count: n - filled)
+}
+
+/// Riga di dettaglio di un agente: avanzamento, passo in corso, da quanto.
+func detailLine(_ a: Agent) -> String {
+    var detail = ""
+    if let p = a.plan, !(a.isBusy && p.allDone) {
+        detail = "\(progressBar(p))  \(p.completed)/\(p.total)"
+        if a.isBusy, let cur = p.current { detail += "  ·  \(cur)" }
+    }
+    let state = a.isBusy ? "in corso \(agoText(a.since))" : (a.status == "idle" ? "finito \(agoText(a.since))" : a.status)
+    return detail.isEmpty ? state : "\(detail)  ·  \(state)"
+}
+
+// MARK: - Barra dei menu
+
+final class MenuBar: NSObject, NSMenuDelegate {
+    let item: NSStatusItem
+    let reader: AgentReader
+    var onShowNow: (() -> Void)?
+
+    init(reader: AgentReader) {
+        self.reader = reader
+        // Con la tacca e tanti menu, le icone nuove finiscono sotto la tacca (invisibili).
+        // Alla prima apertura chiediamo una posizione vicino all'orologio; se poi la
+        // sposti con ⌘ + trascina, macOS ricorda la tua scelta.
+        let key = "NSStatusItem Preferred Position schermo-agenti"
+        if UserDefaults.standard.object(forKey: key) == nil { UserDefaults.standard.set(330, forKey: key) }
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "schermo-agenti"
+        item.behavior = []
+        super.init()
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item.menu = menu
+        update(busy: [])
+    }
+
+    /// Aggiorna solo l'icona: pallino verde con il numero di agenti al lavoro.
+    func update(busy: [Agent]) {
+        guard let b = item.button else { return }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        let t = NSMutableAttributedString()
+        if busy.isEmpty {
+            t.append(NSAttributedString(string: "○", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            b.toolTip = "Nessun agente al lavoro"
+        } else {
+            t.append(NSAttributedString(string: "● ", attributes: [.font: font, .foregroundColor: NSColor.systemGreen]))
+            t.append(NSAttributedString(string: "\(busy.count)", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            b.toolTip = busy.map { $0.name }.joined(separator: "\n")
+        }
+        b.attributedTitle = t
+    }
+
+    // Il menu si ricostruisce ogni volta che lo apri, con i dati del momento.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let agents = reader.read()
+        let busy = agents.filter { $0.isBusy }.sorted { $0.since < $1.since }
+        let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
+        update(busy: busy)
+
+        let head = NSMenuItem(title: busy.isEmpty ? "Nessun agente al lavoro" : (busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro"), action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        menu.addItem(head)
+
+        func add(_ a: Agent) {
+            let mi = NSMenuItem(title: a.name, action: #selector(openSession(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = a.hostSessionId
+            mi.subtitle = (a.project.isEmpty ? "" : "\(a.project)  ·  ") + detailLine(a)
+            let dot = NSImage(systemSymbolName: a.isBusy ? "circle.fill" : "checkmark.circle", accessibilityDescription: nil)
+            mi.image = dot?.withSymbolConfiguration(.init(paletteColors: [a.isBusy ? .systemGreen : .secondaryLabelColor]))
+            menu.addItem(mi)
+        }
+        busy.forEach(add)
+        if !recent.isEmpty {
+            menu.addItem(.separator())
+            let h = NSMenuItem(title: "Finiti nell'ultima ora", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            menu.addItem(h)
+            recent.prefix(6).forEach(add)
+        }
+
+        menu.addItem(.separator())
+        let show = NSMenuItem(title: "Mostra la schermata nera ora", action: #selector(showNow), keyEquivalent: "")
+        show.target = self
+        menu.addItem(show)
+        let logItem = NSMenuItem(title: "Apri il registro", action: #selector(openLog), keyEquivalent: "")
+        logItem.target = self
+        menu.addItem(logItem)
+    }
+
+    /// Apre proprio quella sessione nell'app Claude, con il suo link interno
+    /// claude://code/continue?session=local_…  Senza id valido apre solo l'app.
+    @objc func openSession(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String,
+           id.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil,
+           let url = URL(string: "claude://code/continue?session=\(id)&source=desktop_action") {
+            NSWorkspace.shared.open(url)
+        } else if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+            NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        }
+    }
+    @objc func showNow() { onShowNow?() }
+    @objc func openLog() {
+        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log"))
+    }
+}
+
+// MARK: - Vista
+
+final class StatusView: NSView {
+    var agents: [Agent] = []
+    var showText = true
+    var finishedNote = false
+    var anchor = CGPoint(x: 0.3, y: 0.35)    // posizione relativa del blocco, cambia ogni minuto
+
+    override var isFlipped: Bool { true }
+
+    private func gray(_ w: CGFloat) -> NSColor { NSColor(white: w, alpha: 1) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        bounds.fill()
+        guard showText else { return }
+
+        let maxW: CGFloat = min(760, bounds.width - 120)
+        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
+        func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ weight: NSFont.Weight = .regular, mono: Bool = false) -> NSAttributedString {
+            let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
+            return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: para])
+        }
+
+        var lines: [(NSAttributedString, CGFloat)] = []   // (testo, spazio sopra)
+        let tf = DateFormatter(); tf.dateFormat = "HH:mm"
+        lines.append((attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight), 0))
+
+        let busy = agents.filter { $0.isBusy }
+        let head: String
+        if busy.isEmpty {
+            head = finishedNote ? "Tutti gli agenti hanno finito · lo schermo si spegne tra poco" : "Nessun agente al lavoro"
+        } else {
+            head = busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro"
+        }
+        lines.append((attr(head, 15, gray(0.42)), 4))
+
+        // Prima chi lavora, poi chi ha finito nell'ultima ora.
+        let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }
+        let shown = (busy.sorted { $0.since < $1.since } + recent.sorted { $0.since > $1.since }).prefix(8)
+        for a in shown {
+            let dot: NSColor = a.isBusy ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1)
+                                        : (a.status == "idle" ? gray(0.25) : NSColor(red: 0.55, green: 0.40, blue: 0.15, alpha: 1))
+            let title = NSMutableAttributedString(attributedString: attr("●  ", 13, dot))
+            title.append(attr(a.name, 17, gray(a.isBusy ? 0.60 : 0.38), .medium))
+            if !a.project.isEmpty { title.append(attr("   \(a.project)", 12, gray(0.26))) }
+            lines.append((title, 22))
+
+            lines.append((attr("    " + detailLine(a), 13, gray(0.42)), 3))
+        }
+        if agents.count > shown.count + agents.filter({ !$0.isBusy && Date().timeIntervalSince($0.since) >= 3600 }).count {
+            lines.append((attr("    …", 13, gray(0.3)), 3))
+        }
+
+        // Misura il blocco e posizionalo secondo l'ancora.
+        var heights: [CGFloat] = []
+        var blockH: CGFloat = 0
+        for (s, gap) in lines {
+            let h = ceil(s.boundingRect(with: NSSize(width: maxW, height: 200), options: [.usesLineFragmentOrigin]).height)
+            heights.append(h); blockH += gap + h
+        }
+        let margin: CGFloat = 60
+        let x = margin + (bounds.width - maxW - 2 * margin) * anchor.x
+        var y = margin + max(0, bounds.height - blockH - 2 * margin) * anchor.y
+        for (i, (s, gap)) in lines.enumerated() {
+            y += gap
+            s.draw(with: NSRect(x: x, y: y, width: maxW, height: heights[i]), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            y += heights[i]
+        }
+    }
+}
+
+// MARK: - Controller
+
+final class Controller: NSObject {
+    let cfg: Config
+    let reader = AgentReader()
+    var windows: [NSWindow] = []
+    var views: [StatusView] = []
+    var shownAt: Date?
+    var lastBusyAt = Date()
+    var lastRefresh = Date.distantPast
+    var lastDrift = Date()
+    var handledThisIdle = false       // abbiamo già agito in questo periodo di inattività
+    var assertion: IOPMAssertionID = 0
+    var previousApp: NSRunningApplication?
+    var timer: Timer?
+    var menuBar: MenuBar?
+    var manualUntil = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
+
+    init(cfg: Config) { self.cfg = cfg }
+
+    func start() {
+        log("avviato: idle \(Int(cfg.idle))s, spegnimento dopo \(Int(cfg.offAfter))s, ignoro \(cfg.ignore)")
+        menuBar = MenuBar(reader: reader)
+        menuBar?.onShowNow = { [weak self] in
+            guard let self else { return }
+            self.manualUntil = Date().addingTimeInterval(3)
+            self.show(agents: self.reader.read())
+        }
+        menuBar?.update(busy: reader.read(withPlans: false).filter { $0.isBusy })
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            let w = self?.menuBar?.item.button?.window
+            log("icona nella barra dei menu: \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
+        }
+        if cfg.preview { show(agents: reader.read()) }
+        schedule(interval: cfg.preview ? 0.5 : 5)
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.shownAt != nil else { return }
+            let a = self.views.first?.agents ?? []
+            self.hide(); self.show(agents: a)
+        }
+    }
+
+    func schedule(interval: TimeInterval) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in self?.tick() }
+        timer?.tolerance = interval * 0.2
+    }
+
+    func tick() {
+        let idle = systemIdleSeconds()
+        let now = Date()
+
+        if let shownAt {
+            // Qualsiasi tocco di mouse, trackpad o tastiera chiude la schermata.
+            if idle < 1.5 && now.timeIntervalSince(shownAt) > 2 && now > manualUntil { hide(); return }
+            if now.timeIntervalSince(lastRefresh) >= 10 {
+                lastRefresh = now
+                let agents = reader.read()
+                if agents.contains(where: { $0.isBusy }) { lastBusyAt = now }
+                menuBar?.update(busy: agents.filter { $0.isBusy })
+                let finished = now.timeIntervalSince(lastBusyAt) > 0 && !agents.contains(where: { $0.isBusy })
+                for v in views { v.agents = agents; v.finishedNote = finished; v.needsDisplay = true }
+                if finished && now.timeIntervalSince(lastBusyAt) >= cfg.offAfter {
+                    log("agenti fermi da \(Int(cfg.offAfter))s: spengo lo schermo")
+                    turnDisplayOff()
+                    return
+                }
+            }
+            if now.timeIntervalSince(lastDrift) >= 60 {
+                lastDrift = now
+                for v in views { v.anchor = CGPoint(x: .random(in: 0...1), y: .random(in: 0...1)); v.needsDisplay = true }
+            }
+            return
+        }
+
+        menuBar?.update(busy: reader.read(withPlans: false).filter { $0.isBusy })
+
+        if idle < cfg.idle { handledThisIdle = false; return }
+        if handledThisIdle { return }
+        handledThisIdle = true
+
+        let holders = legitimateDisplayHolders(ignore: cfg.ignore)
+        if !holders.isEmpty { log("schermo tenuto acceso da \(holders): non intervengo"); return }
+
+        let agents = reader.read()
+        if agents.contains(where: { $0.isBusy }) {
+            log("inattivo da \(Int(idle))s con agenti al lavoro: schermata nera")
+            show(agents: agents)
+        } else {
+            log("inattivo da \(Int(idle))s, nessun agente al lavoro: spengo lo schermo")
+            displaySleepNow()
+        }
+    }
+
+    func show(agents: [Agent]) {
+        guard shownAt == nil else { return }
+        previousApp = NSWorkspace.shared.frontmostApplication
+        lastBusyAt = Date(); lastRefresh = Date(); lastDrift = Date()
+        let anchor = CGPoint(x: .random(in: 0...1), y: .random(in: 0...1))
+        for (i, screen) in NSScreen.screens.enumerated() {
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
+            w.level = .screenSaver
+            w.backgroundColor = .black
+            w.isOpaque = true
+            w.hasShadow = false
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            w.isReleasedWhenClosed = false
+            let v = StatusView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            v.agents = agents
+            v.anchor = anchor
+            v.showText = (i == 0)          // testo solo sullo schermo principale
+            w.contentView = v
+            w.setFrame(screen.frame, display: true)
+            w.orderFrontRegardless()
+            windows.append(w); views.append(v)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        windows.first?.makeKey()
+        NSCursor.hide()
+        // Teniamo acceso lo schermo noi, finché la schermata è visibile.
+        IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
+                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                    "Schermo Agenti: stato degli agenti" as CFString, &assertion)
+        shownAt = Date()
+        schedule(interval: 0.5)
+    }
+
+    func hide() {
+        guard shownAt != nil else { return }
+        for w in windows { w.orderOut(nil) }
+        windows.removeAll(); views.removeAll()
+        NSCursor.unhide()
+        if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }
+        shownAt = nil
+        if let p = previousApp, p.processIdentifier != ProcessInfo.processInfo.processIdentifier { p.activate() }
+        previousApp = nil
+        schedule(interval: 5)
+        log("schermata chiusa")
+    }
+
+    func turnDisplayOff() {
+        hide()
+        handledThisIdle = true
+        displaySleepNow()
+    }
+}
+
+// MARK: - Main
+
+let cfg = Config.fromArgs()
+
+if cfg.statusOnly {
+    let agents = AgentReader().read().sorted { ($0.isBusy ? 0 : 1, -$0.since.timeIntervalSince1970) < ($1.isBusy ? 0 : 1, -$1.since.timeIntervalSince1970) }
+    print("inattivo da \(Int(systemIdleSeconds()))s")
+    print("blocchi schermo legittimi: \(legitimateDisplayHolders(ignore: cfg.ignore))")
+    for a in agents {
+        var s = "[\(a.status)] \(a.name) (\(a.project))"
+        if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
+        print(s)
+    }
+    exit(0)
+}
+
+// --snapshot FILE.png: disegna la schermata su un'immagine, senza mostrarla.
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+    let size = NSScreen.main?.frame.size ?? NSSize(width: 1728, height: 1117)
+    let v = StatusView(frame: NSRect(origin: .zero, size: size))
+    v.agents = AgentReader().read()
+    v.anchor = CGPoint(x: 0.25, y: 0.3)
+    guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { exit(1) }
+    v.cacheDisplay(in: v.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+
+// --menu: stampa il menu della barra come apparirebbe ora, ed esce.
+if CommandLine.arguments.contains("--menu") {
+    let mb = MenuBar(reader: AgentReader())
+    let m = NSMenu()
+    mb.menuNeedsUpdate(m)
+    print("icona: \(mb.item.button?.attributedTitle.string ?? "")")
+    for i in m.items { print(i.isSeparatorItem ? "────" : "\(i.title)\(i.subtitle.map { "\n      \($0)" } ?? "")") }
+    // --menu --click "Titolo": esegue la voce come se la cliccassi.
+    if let c = CommandLine.arguments.firstIndex(of: "--click"), c + 1 < CommandLine.arguments.count,
+       let item = m.items.first(where: { $0.title == CommandLine.arguments[c + 1] }), let action = item.action {
+        NSApp.sendAction(action, to: item.target, from: item)
+        print("cliccato: \(item.title) → \(item.representedObject ?? "nessun id")")
+    }
+    exit(0)
+}
+let controller = Controller(cfg: cfg)
+controller.start()
+signal(SIGTERM) { _ in NSCursor.unhide(); exit(0) }
+app.run()
