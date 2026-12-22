@@ -12,7 +12,7 @@ a dormire da solo.
 
 ## Scarica
 
-[Scarica Screen Pill per Mac](https://github.com/m-moschetta/schermo-agenti/releases/latest/download/ScreenPill.zip)
+[Scarica Screen Pill per Mac](https://github.com/m-moschetta/screen-pill/releases/latest/download/ScreenPill.zip)
 
 L’app è universale (Apple Silicon e Intel) e richiede macOS 14.4 o successivo.
 
@@ -72,8 +72,8 @@ L'app gira da macOS 14.4 in poi. Per compilarla serve Xcode 27.3 o successivo,
 perché l'attività nella Dynamic Island usa l'SDK di macOS 27.3.
 
 ```bash
-git clone https://github.com/m-moschetta/schermo-agenti.git
-cd schermo-agenti
+git clone https://github.com/m-moschetta/screen-pill.git
+cd screen-pill
 ./install.sh
 ```
 
