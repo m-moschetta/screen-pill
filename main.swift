@@ -164,7 +164,7 @@ final class AgentReader {
             let cwd = o["cwd"] as? String ?? ""
             let status = o["status"] as? String ?? "?"
             let ms = (o["statusUpdatedAt"] as? Double) ?? (o["updatedAt"] as? Double) ?? 0
-            var a = Agent(name: (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Sessione senza titolo",
+            var a = Agent(name: (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("Sessione senza titolo", "Untitled session"),
                           status: status,
                           since: Date(timeIntervalSince1970: ms / 1000),
                           project: (cwd as NSString).lastPathComponent,
@@ -256,11 +256,12 @@ final class AgentReader {
 
 // MARK: - Testi condivisi
 
-func agoText(_ d: Date) -> String {
+/// Da quanto tempo, senza preposizione: "5 min", "1 h 10 min".
+func sinceText(_ d: Date) -> String {
     let s = max(0, Int(Date().timeIntervalSince(d)))
-    if s < 60 { return "da meno di un minuto" }
-    if s < 3600 { return "da \(s / 60) min" }
-    return "da \(s / 3600) h \((s % 3600) / 60) min"
+    if s < 60 { return tr("meno di un minuto", "less than a minute") }
+    if s < 3600 { return "\(s / 60) min" }
+    return "\(s / 3600) h \((s % 3600) / 60) min"
 }
 
 func progressBar(_ p: PlanSummary) -> String {
@@ -292,7 +293,7 @@ func soonest(_ agents: [Agent]) -> (agent: Agent, remaining: TimeInterval, elaps
 
 func durationText(_ t: TimeInterval, short: Bool = false) -> String {
     let m = Int((t / 60).rounded())
-    if m < 1 { return short ? "<1′" : "meno di un minuto" }
+    if m < 1 { return short ? "<1′" : tr("meno di un minuto", "less than a minute") }
     if m < 60 { return short ? "\(m)′" : "\(m) min" }
     return short ? "\(m / 60)h\(String(format: "%02d", m % 60))" : "\(m / 60) h \(m % 60) min"
 }
@@ -306,8 +307,9 @@ func detailLine(_ a: Agent) -> String {
     } else if let n = a.note {
         detail = n
     }
-    var state = a.isBusy ? "in corso \(agoText(a.since))" : (a.status == "idle" ? "finito \(agoText(a.since))" : a.status)
-    if let e = estimate(a) { state += "  ·  fine tra ~\(durationText(e.remaining))" }
+    var state = a.isBusy ? tr("in corso da \(sinceText(a.since))", "running for \(sinceText(a.since))")
+        : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago") : a.status)
+    if let e = estimate(a) { state += "  ·  " + tr("fine tra ~\(durationText(e.remaining))", "done in ~\(durationText(e.remaining))") }
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
 }
 
@@ -355,14 +357,14 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let t = NSMutableAttributedString()
         if busy.isEmpty {
             t.append(NSAttributedString(string: "○", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            b.toolTip = "Nessun agente al lavoro"
+            b.toolTip = tr("Nessun agente al lavoro", "No agents working")
         } else {
             t.append(NSAttributedString(string: "● ", attributes: [.font: font, .foregroundColor: NSColor.systemGreen]))
             t.append(NSAttributedString(string: "\(busy.count)", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
             if let s = soonest(busy) {
                 t.append(NSAttributedString(string: "  \(durationText(s.remaining, short: true))", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
             }
-            b.toolTip = busy.map { a in a.name + (estimate(a).map { " · fine tra ~\(durationText($0.remaining))" } ?? "") }.joined(separator: "\n")
+            b.toolTip = busy.map { a in a.name + (estimate(a).map { " · " + tr("fine tra ~\(durationText($0.remaining))", "done in ~\(durationText($0.remaining))") } ?? "") }.joined(separator: "\n")
         }
         b.attributedTitle = t
     }
@@ -375,8 +377,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
         update(busy: busy)
 
-        var headText = busy.isEmpty ? "Nessun agente al lavoro" : (busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro")
-        if let s = soonest(busy) { headText += " · hai circa \(durationText(s.remaining)) liberi" }
+        var headText = busy.isEmpty ? tr("Nessun agente al lavoro", "No agents working") : (busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(busy.count) agenti al lavoro", "\(busy.count) agents working"))
+        if let s = soonest(busy) { headText += " · " + tr("hai circa \(durationText(s.remaining)) liberi", "about \(durationText(s.remaining)) free") }
         let head = NSMenuItem(title: headText, action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
@@ -395,34 +397,34 @@ final class MenuBar: NSObject, NSMenuDelegate {
         busy.forEach(add)
         if !recent.isEmpty {
             menu.addItem(.separator())
-            let h = NSMenuItem(title: "Finiti nell'ultima ora", action: nil, keyEquivalent: "")
+            let h = NSMenuItem(title: tr("Finiti nell'ultima ora", "Finished in the last hour"), action: nil, keyEquivalent: "")
             h.isEnabled = false
             menu.addItem(h)
             recent.prefix(6).forEach(add)
         }
 
         menu.addItem(.separator())
-        let show = NSMenuItem(title: "Mostra la schermata nera ora", action: #selector(showNow), keyEquivalent: "")
+        let show = NSMenuItem(title: tr("Mostra la schermata nera ora", "Show the black screen now"), action: #selector(showNow), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         if Island.isSupported {
-            let isl = NSMenuItem(title: "Mostra nella Dynamic Island", action: #selector(toggleIsland), keyEquivalent: "")
+            let isl = NSMenuItem(title: tr("Mostra nella Dynamic Island", "Show in the Dynamic Island"), action: #selector(toggleIsland), keyEquivalent: "")
             isl.target = self
             isl.state = Island.isEnabled ? .on : .off
             menu.addItem(isl)
         }
-        let logItem = NSMenuItem(title: "Apri il registro", action: #selector(openLog), keyEquivalent: "")
+        let logItem = NSMenuItem(title: tr("Apri il registro", "Open the log"), action: #selector(openLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
 
         // Solo quando gira come app: da terminale non c'è niente da gestire.
         if isAppBundle {
             menu.addItem(.separator())
-            let login = NSMenuItem(title: "Apri al login", action: #selector(toggleLogin), keyEquivalent: "")
+            let login = NSMenuItem(title: tr("Apri al login", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
             login.target = self
             login.state = SMAppService.mainApp.status == .enabled ? .on : .off
             menu.addItem(login)
-            let quit = NSMenuItem(title: "Esci da Screen Pill", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            let quit = NSMenuItem(title: tr("Esci da Screen Pill", "Quit Screen Pill"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             menu.addItem(quit)
         }
     }
@@ -431,7 +433,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
             else { try SMAppService.mainApp.register() }
-        } catch { log("avvio al login non cambiato: \(error.localizedDescription)") }
+        } catch { log(tr("avvio al login non cambiato: \(error.localizedDescription)", "open at login not changed: \(error.localizedDescription)")) }
     }
 
     /// Apre proprio quella sessione nell'app Claude, con il suo link interno
@@ -491,9 +493,9 @@ final class StatusView: NSView {
         let busy = agents.filter { $0.isBusy }
         let head: String
         if busy.isEmpty {
-            head = finishedNote ? "Tutti gli agenti hanno finito · lo schermo si spegne tra poco" : "Nessun agente al lavoro"
+            head = finishedNote ? tr("Tutti gli agenti hanno finito · lo schermo si spegne tra poco", "All agents are done · the screen turns off soon") : tr("Nessun agente al lavoro", "No agents working")
         } else {
-            head = busy.count == 1 ? "1 agente al lavoro" : "\(busy.count) agenti al lavoro"
+            head = busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(busy.count) agenti al lavoro", "\(busy.count) agents working")
         }
         lines.append((attr(head, 15, gray(0.42)), 4))
 
@@ -502,7 +504,7 @@ final class StatusView: NSView {
             indent.firstLineHeadIndent = 64; indent.headIndent = 64
             let c = NSMutableAttributedString(string: "~\(durationText(s.remaining))\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 30, weight: .light), .foregroundColor: gray(0.55), .paragraphStyle: indent])
-            c.append(NSAttributedString(string: "liberi, poi finisce «\(s.agent.name)»", attributes: [
+            c.append(NSAttributedString(string: tr("liberi, poi finisce «\(s.agent.name)»", "free, then “\(s.agent.name)” finishes"), attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: gray(0.36), .paragraphStyle: indent]))
             ring = (lines.count, s.elapsed / (s.elapsed + s.remaining))
             lines.append((c, 20))
@@ -579,7 +581,7 @@ final class Controller: NSObject {
     init(cfg: Config) { self.cfg = cfg }
 
     func start() {
-        log("avviato: idle \(Int(cfg.idle))s, spegnimento dopo \(Int(cfg.offAfter))s, ignoro \(cfg.ignore)")
+        log(tr("avviato: idle \(Int(cfg.idle))s, spegnimento dopo \(Int(cfg.offAfter))s, ignoro \(cfg.ignore)", "started: idle \(Int(cfg.idle))s, screen off after \(Int(cfg.offAfter))s, ignoring \(cfg.ignore)"))
         menuBar = MenuBar(reader: reader)
         menuBar?.onShowNow = { [weak self] in
             guard let self else { return }
@@ -600,7 +602,7 @@ final class Controller: NSObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             let w = self?.menuBar?.item.button?.window
-            log("icona nella barra dei menu: \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
+            log(tr("icona nella barra dei menu", "menu bar icon") + ": \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
         }
         if cfg.preview { show(agents: reader.read()) }
         schedule(interval: cfg.preview ? 0.5 : 5)
@@ -661,7 +663,7 @@ final class Controller: NSObject {
                 let finished = now.timeIntervalSince(lastBusyAt) > 0 && !agents.contains(where: { $0.isBusy })
                 for v in views { v.agents = agents; v.finishedNote = finished; v.needsDisplay = true }
                 if finished && now.timeIntervalSince(lastBusyAt) >= cfg.offAfter {
-                    log("agenti fermi da \(Int(cfg.offAfter))s: spengo lo schermo")
+                    log(tr("agenti fermi da \(Int(cfg.offAfter))s: spengo lo schermo", "agents idle for \(Int(cfg.offAfter))s: turning the screen off"))
                     turnDisplayOff()
                     return
                 }
@@ -683,14 +685,14 @@ final class Controller: NSObject {
         handledThisIdle = true
 
         let holders = legitimateDisplayHolders(ignore: cfg.ignore)
-        if !holders.isEmpty { log("schermo tenuto acceso da \(holders): non intervengo"); return }
+        if !holders.isEmpty { log(tr("schermo tenuto acceso da \(holders): non intervengo", "screen kept on by \(holders): leaving it alone")); return }
 
         let agents = reader.read()
         if agents.contains(where: { $0.isBusy }) {
-            log("inattivo da \(Int(idle))s con agenti al lavoro: schermata nera")
+            log(tr("inattivo da \(Int(idle))s con agenti al lavoro: schermata nera", "idle for \(Int(idle))s with agents working: black screen"))
             show(agents: agents)
         } else {
-            log("inattivo da \(Int(idle))s, nessun agente al lavoro: spengo lo schermo")
+            log(tr("inattivo da \(Int(idle))s, nessun agente al lavoro: spengo lo schermo", "idle for \(Int(idle))s, no agents working: turning the screen off"))
             displaySleepNow()
         }
     }
@@ -723,7 +725,7 @@ final class Controller: NSObject {
         // Teniamo acceso lo schermo noi, finché la schermata è visibile.
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
                                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "Screen Pill: stato degli agenti" as CFString, &assertion)
+                                    tr("Screen Pill: stato degli agenti", "Screen Pill: agent status") as CFString, &assertion)
         shownAt = Date()
         island?.suspend(true)
         schedule(interval: 0.5)
@@ -740,7 +742,7 @@ final class Controller: NSObject {
         if let p = previousApp, p.processIdentifier != ProcessInfo.processInfo.processIdentifier { p.activate() }
         previousApp = nil
         schedule(interval: 5)
-        log("schermata chiusa")
+        log(tr("schermata chiusa", "black screen closed"))
     }
 
     func turnDisplayOff() {
@@ -766,12 +768,12 @@ let cfg = Config.fromArgs()
 
 if cfg.statusOnly {
     let agents = AgentReader().read().sorted { ($0.isBusy ? 0 : 1, -$0.since.timeIntervalSince1970) < ($1.isBusy ? 0 : 1, -$1.since.timeIntervalSince1970) }
-    print("inattivo da \(Int(systemIdleSeconds()))s")
-    print("blocchi schermo legittimi: \(legitimateDisplayHolders(ignore: cfg.ignore))")
+    print(tr("inattivo da", "idle for") + " \(Int(systemIdleSeconds()))s")
+    print(tr("blocchi schermo legittimi", "legitimate screen holds") + ": \(legitimateDisplayHolders(ignore: cfg.ignore))")
     for a in agents {
         var s = "[\(a.status)] \(a.source) · \(a.name) (\(a.project))"
         if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
-        if let e = estimate(a) { s += " · fine tra ~\(durationText(e.remaining)) (trascorsi \(durationText(e.elapsed)))" }
+        if let e = estimate(a) { s += " · " + tr("fine tra ~\(durationText(e.remaining)) (trascorsi \(durationText(e.elapsed)))", "done in ~\(durationText(e.remaining)) (\(durationText(e.elapsed)) elapsed)") }
         if CommandLine.arguments.contains("--links"), let l = MenuBar.link(for: a) { s += "\n      → \(l)" }
         print(s)
     }
@@ -840,7 +842,7 @@ let lockDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathCompo
 try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
 let lockFD = open(lockDir.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o644)
 if !cfg.preview && (flock(lockFD, LOCK_EX | LOCK_NB) != 0 || (isAppBundle && launchAgentAttivo())) {
-    log("Screen Pill (o Schermo Agenti) è già in esecuzione: esco")
+    log(tr("Screen Pill (o Schermo Agenti) è già in esecuzione: esco", "Screen Pill (or Schermo Agenti) is already running: quitting"))
     exit(0)
 }
 
@@ -851,8 +853,8 @@ if isAppBundle {
         do {
             try SMAppService.mainApp.register()
             UserDefaults.standard.set("Screen Pill", forKey: "loginItemApp")
-            log("aggiunta agli elementi di login")
-        } catch { log("elemento di login non aggiunto: \(error.localizedDescription) (stato \(SMAppService.mainApp.status.rawValue))") }
+            log(tr("aggiunta agli elementi di login", "added to login items"))
+        } catch { log(tr("elemento di login non aggiunto: \(error.localizedDescription) (stato \(SMAppService.mainApp.status.rawValue))", "login item not added: \(error.localizedDescription) (status \(SMAppService.mainApp.status.rawValue))")) }
     }
 }
 

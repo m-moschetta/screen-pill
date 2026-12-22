@@ -236,14 +236,14 @@ final class OtherAgentsReader {
             let modified = date(text(4)) ?? .distantPast
             if !busy && Date().timeIntervalSince(modified) > recentWindow { continue }
             let project = text(7).split(separator: ",").first.map { (String($0).replacingOccurrences(of: "file://", with: "") as NSString).lastPathComponent } ?? ""
-            var a = Agent(name: shortTitle(text(1).isEmpty ? "Conversazione Antigravity" : text(1)),
+            var a = Agent(name: shortTitle(text(1).isEmpty ? tr("Conversazione Antigravity", "Antigravity conversation") : text(1)),
                           status: busy ? "busy" : "idle",
                           since: busy ? (date(text(5)) ?? modified) : modified,
                           project: project,
                           plan: taskList(base.appendingPathComponent("brain/\(id)/task.md")))
             a.source = "Antigravity"
             a.appBundle = "com.google.antigravity"
-            if a.plan == nil { a.note = "\(sqlite3_column_int(stmt, 6)) passi" }
+            if a.plan == nil { a.note = tr("\(sqlite3_column_int(stmt, 6)) passi", "\(sqlite3_column_int(stmt, 6)) steps") }
             agents.append(a)
         }
         return agents
@@ -286,12 +286,12 @@ final class OtherAgentsReader {
             if !busy && !(status == "for-review" && Date().timeIntervalSince(updated) < recentWindow) { continue }
             let key = t["key"] as? String ?? ""
             let children = tasks.filter { ($0["parentKey"] as? String) == key && !key.isEmpty }
-            var a = Agent(name: shortTitle(t["title"] as? String ?? "Attività Grok Build"),
+            var a = Agent(name: shortTitle(t["title"] as? String ?? tr("Attività Grok Build", "Grok Build task")),
                           status: busy ? "busy" : "idle", since: updated, project: key,
                           plan: summarize(children.map { ($0["title"] as? String ?? "", step($0["statusId"] as? String ?? "")) }))
             a.source = "Grok Build"
             a.appBundle = bundle
-            if !busy { a.note = "da rivedere" }
+            if !busy { a.note = tr("da rivedere", "to review") }
             agents.append(a)
         }
         return agents

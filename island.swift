@@ -126,19 +126,19 @@ struct IslandView: View {
         .lineLimit(1)
         .frame(height: g.barHeight)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.busy.count == 1 ? "1 agente al lavoro" : "\(model.busy.count) agenti al lavoro")
+        .accessibilityLabel(model.busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(model.busy.count) agenti al lavoro", "\(model.busy.count) agents working"))
     }
 
     private func open(_ g: IslandGeometry, _ rows: [Agent]) -> some View {
         VStack(spacing: 0) {
             // Intestazione ai due lati del ritaglio.
             HStack(spacing: 0) {
-                Text(model.busy.isEmpty ? "Tutto finito" : "\(model.busy.count) al lavoro")
+                Text(model.busy.isEmpty ? tr("Tutto finito", "All done") : tr("\(model.busy.count) al lavoro", "\(model.busy.count) working"))
                     .foregroundStyle(.white.opacity(0.9))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // Al centro c'è il ritaglio e, se è nativa, tutta la pillola di macOS.
                 Color.clear.frame(width: g.cutout.width + (model.systemPill ? 2 * IslandGeometry.side : 0))
-                Text(soonest(model.busy).map { "~\(durationText($0.remaining)) liberi" } ?? "")
+                Text(soonest(model.busy).map { tr("~\(durationText($0.remaining)) liberi", "~\(durationText($0.remaining)) free") } ?? "")
                     .foregroundStyle(islandGreen)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -171,7 +171,7 @@ func rowDetail(_ a: Agent) -> String {
 /// Tempo a destra: tra quanto finisce, altrimenti da quanto lavora.
 func rowTime(_ a: Agent) -> String {
     if let e = estimate(a) { return "~\(durationText(e.remaining, short: true))" }
-    return a.isBusy ? durationText(Date().timeIntervalSince(a.since), short: true) : "finito"
+    return a.isBusy ? durationText(Date().timeIntervalSince(a.since), short: true) : tr("finito", "done")
 }
 
 private struct IslandRow: View {
@@ -252,7 +252,7 @@ final class Island {
     init() {
         pill?.onUnavailable = { [weak self] in
             guard let self else { return }
-            log("attività nativa non disponibile: la pillola la disegna l'app")
+            log(tr("attività nativa non disponibile: la pillola la disegna l'app", "native activity not available: the app draws the pill"))
             self.pill = nil
             self.model?.systemPill = false
         }
@@ -323,7 +323,7 @@ final class Island {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.suspended, model.phase == .hidden else { return }
                 withAnimation(self.animation(.spring(response: 0.55, dampingFraction: 0.62))) { model.phase = .compact }
-                if self.pill == nil { log("isola entrata: \(list.filter { $0.isBusy }.count) agenti al lavoro") }
+                if self.pill == nil { log(tr("isola entrata: \(list.filter { $0.isBusy }.count) agenti al lavoro", "island shown: \(list.filter { $0.isBusy }.count) agents working")) }
             }
         } else if !working && model.phase == .compact {
             retract()
@@ -386,7 +386,7 @@ final class Island {
             model.agents = agents
             model.phase = .open
         }
-        if !Self.loggedOpen { Self.loggedOpen = true; log("isola aperta con il mouse (prima volta da quando è avviata)") }
+        if !Self.loggedOpen { Self.loggedOpen = true; log(tr("isola aperta con il mouse (prima volta da quando è avviata)", "island opened with the mouse (first time since launch)")) }
         onNeedsRefresh?()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }

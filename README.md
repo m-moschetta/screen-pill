@@ -1,75 +1,76 @@
 # Screen Pill
 
-Un salvaschermo nero per i Mac con display OLED, pensato per chi lascia lavorare
-gli agenti (Claude Code, Codex, Droid, Antigravity, Grok Build) mentre si allontana.
-Fino alla versione 1.2 si chiamava **Schermo Agenti**.
+English · [Italiano](README.it.md)
 
-Mentre un agente lavora, il Mac resta sveglio. Il guaio è che spesso resta acceso
-anche lo schermo, e senza salvaschermo. Su un OLED il nero significa pixel spenti:
-Screen Pill copre lo schermo di nero e mostra soltanto, in grigio tenue, a che
-punto è ogni agente. Quando hanno finito tutti, spegne lo schermo e il Mac torna
-a dormire da solo.
+A black screensaver for Macs with an OLED display, made for people who leave their
+AI agents (Claude Code, Codex, Droid, Antigravity, Grok Build) working while they
+step away. Up to version 1.2 it was called **Schermo Agenti**.
 
-## Scarica
+While an agent works, the Mac stays awake. The trouble is that the screen often stays
+on too, with no screensaver. On an OLED, black means pixels that are off: Screen Pill
+covers the screen in black and shows only, in dim grey, how far along each agent is.
+When they are all done, it turns the screen off and the Mac goes to sleep on its own.
 
-[Scarica Screen Pill per Mac](https://github.com/m-moschetta/screen-pill/releases/latest/download/ScreenPill.zip)
+## Download
 
-L’app è universale (Apple Silicon e Intel) e richiede macOS 14.4 o successivo.
+[Download Screen Pill for Mac](https://github.com/m-moschetta/screen-pill/releases/latest/download/ScreenPill.zip)
 
-1. Decomprimi lo ZIP e trascina **Screen Pill** in **Applicazioni**.
-2. Aprila. È firmata con Developer ID (THINKING SRL) e notarizzata da Apple.
+The app is universal (Apple silicon and Intel) and needs macOS 14.4 or later.
 
-Se avevi Schermo Agenti, chiudila e spostala nel Cestino prima di aprire Screen Pill: le impostazioni restano.
+1. Unzip it and drag **Screen Pill** to **Applications**.
+2. Open it. It is signed with a Developer ID (THINKING SRL) and notarized by Apple.
 
-Al primo avvio l’app si aggiunge agli elementi di login. Per rimuoverla, deseleziona **Apri al login** nel menu dell’icona sulla barra dei menu.
+If you had Schermo Agenti, quit it and move it to the Trash before opening Screen Pill: your settings are kept.
 
-Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa all’app.
+The first time it runs, the app adds itself to your login items. To remove it, untick **Open at login** in the menu bar icon's menu.
 
-## Cosa fa
+The app speaks Italian if that is your Mac's first language, and English otherwise. To change it for this app only: System Settings → General → Language & Region → Applications.
 
-- **Schermata nera dopo 90 secondi senza toccare nulla**, se almeno un agente è al
-  lavoro: ora, numero di agenti al lavoro e, per ognuno, avanzamento (▰▰▱ 2/3),
-  passo in corso e da quanto tempo lavora. Il testo si sposta ogni minuto per non
-  segnare il pannello. Basta toccare mouse o tastiera per chiuderla.
-- **Schermo spento** 90 secondi dopo che tutti gli agenti hanno finito, oppure
-  subito se ti allontani e non lavora nessuno.
-- **Rispetta i video**: se un'altra app tiene acceso lo schermo per un motivo
-  legittimo (un video in riproduzione), non interviene.
-- **Quanto tempo hai**: un conto alla rovescia, tipo pomodoro, stima quanto manca
-  prima che il primo agente finisca, cioè quanto tempo hai per fare altro. Lo vedi
-  in grande, con un anello, sulla schermata nera, e accanto all'icona nella barra
-  dei menu (`● 2  12′`). La stima viene dal ritmo dei passi già fatti: tempo
-  trascorso diviso per i passi completati (quello in corso conta metà), per i passi
-  che restano. Compare dopo il primo passo completato, e solo per gli agenti che
-  hanno una lista di passi.
-- **Dynamic Island**: sui Mac con il ritaglio della fotocamera, quando un agente
-  comincia a lavorare esce un'isola nera con quanti agenti lavorano e tra quanto
-  finisce il primo. Passandoci sopra con il mouse si apre con l'elenco; un clic su
-  una riga apre quella conversazione. Quando hanno finito tutti, rientra. Si toglie
-  dal menu con **Mostra nella Dynamic Island**. Da macOS 27.3, su Apple Silicon,
-  l'isola chiusa è una Live Activity di sistema: se c'è anche la musica, è macOS a
-  decidere come mostrarle insieme.
-- **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
-  lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
-  sessione per aprirla nell'app Claude.
+If you would rather build from source, use `./install.sh` instead of the download.
 
-Gli agenti che legge, tutti in locale:
+## What it does
 
-| Agente | Da dove | Avanzamento | Clic nel menu |
+- **Black screen after 90 seconds of no input**, if at least one agent is working:
+  the time, how many agents are working and, for each one, progress (▰▰▱ 2/3), the
+  current step and how long it has been running. The text moves every minute so it
+  does not mark the panel. Touch the mouse or keyboard to close it.
+- **Screen off** 90 seconds after every agent has finished, or right away if you step
+  away and nothing is working.
+- **Leaves videos alone**: if another app keeps the screen on for a good reason (a
+  video playing), it does not step in.
+- **How much time you have**: a pomodoro-style countdown estimates how long until the
+  first agent finishes, so how long you have for something else. It is shown large,
+  with a ring, on the black screen, and next to the menu bar icon (`● 2  12′`). The
+  estimate comes from the pace so far: time elapsed divided by steps completed (the
+  current one counts as half), times the steps left. It appears after the first
+  completed step, and only for agents that have a list of steps.
+- **Dynamic Island**: on Macs with a camera cutout, a black island comes out when an
+  agent starts working, with how many are working and how long until the first one
+  finishes. Hover over it to open the list; click a row to open that conversation.
+  When they are all done, it goes back in. Turn it off in the menu with **Show in the
+  Dynamic Island**. From macOS 27.3, on Apple silicon, the closed island is a system
+  Live Activity: if music is playing too, macOS decides how to show them together.
+- **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu
+  lists the sessions with their current step; click one to open it.
+
+The agents it reads, all locally:
+
+| Agent | From | Progress | Click in the menu |
 |---|---|---|---|
-| Claude Code (app e terminale) | `~/.claude/sessions`, transcript in `~/.claude/projects` | la lista di attività sotto i messaggi | apre proprio quella sessione |
-| Codex | `~/.codex/sessions` | il piano a passi (`update_plan`) | apre la conversazione (`codex://threads/…`) |
-| Droid (Factory) | `~/.factory/sessions` | la lista `TodoWrite` | apre la sessione (`factory-desktop://sessions/…`) |
-| Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | `task.md` dell'agente, altrimenti i passi fatti | apre Antigravity |
-| Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (bacheca attività) | le sotto-attività | apre Grok Build |
+| Claude Code (app and terminal) | `~/.claude/sessions`, transcripts in `~/.claude/projects` | the task list under the messages | opens that session |
+| Codex | `~/.codex/sessions` | its step plan (`update_plan`) | opens the conversation (`codex://threads/…`) |
+| Droid (Factory) | `~/.factory/sessions` | the `TodoWrite` list | opens the session (`factory-desktop://sessions/…`) |
+| Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | the agent's `task.md`, otherwise the steps taken | opens Antigravity |
+| Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (task board) | subtasks | opens Grok Build |
 
-Un agente "al lavoro" che non scrive niente da 15 minuti viene considerato fermo.
-Per Grok Build conta solo mentre l'app è aperta: il file è una copia che l'app tiene aggiornata.
+A Codex or Droid agent that has written nothing for 15 minutes is treated as stopped.
+Grok Build only counts
+while its app is open: the file is a copy that the app keeps up to date.
 
-## Installazione
+## Build and install
 
-L'app gira da macOS 14.4 in poi. Per compilarla serve Xcode 27.3 o successivo,
-perché l'attività nella Dynamic Island usa l'SDK di macOS 27.3.
+The app runs on macOS 14.4 or later. Building it takes Xcode 27.3 or later, because
+the Dynamic Island activity uses the macOS 27.3 SDK.
 
 ```bash
 git clone https://github.com/m-moschetta/screen-pill.git
@@ -77,78 +78,79 @@ cd screen-pill
 ./install.sh
 ```
 
-`install.sh` compila l'app, la mette in **Applicazioni** e la avvia; da lì si apre da
-sola a ogni login. Se avevi la versione 1.1 o precedente installata così, toglie il
-vecchio LaunchAgent. Per cambiare i tempi (restano salvati):
+`install.sh` builds the app, puts it in **Applications** and starts it; from then on it
+opens at every login. If you had installed version 1.1 or earlier this way, it removes
+the old LaunchAgent. To change the timings (they are saved):
 
 ```bash
 ./install.sh --idle 120 --off-after 60
 ```
 
-| Opzione | Default | Significato |
+| Option | Default | Meaning |
 |---|---|---|
-| `--idle SEC` | 90 | secondi di inattività prima di intervenire |
-| `--off-after SEC` | 90 | con tutti gli agenti fermi, spegni lo schermo dopo SEC |
-| `--ignore A,B` | Antigravity | app il cui blocco dello schermo va ignorato |
+| `--idle SEC` | 90 | seconds of no input before it steps in |
+| `--off-after SEC` | 90 | once every agent has stopped, turn the screen off after SEC |
+| `--ignore A,B` | Antigravity | apps whose hold on the screen should be ignored |
 
-Per disinstallare:
+To uninstall:
 
 ```bash
 ./uninstall.sh
 ```
 
-Il registro è in `~/Library/Logs/schermo-agenti.log`.
+The log is in `~/Library/Logs/schermo-agenti.log`. Code comments are in Italian.
 
-### Prove senza installare
+### Try it without installing
 
-Prima `mkdir -p bin && swiftc -O *.swift estensione/Attributi.swift -o bin/schermo-agenti`, poi:
+First `mkdir -p bin && swiftc -O *.swift estensione/Attributi.swift -o bin/schermo-agenti`, then:
 
 ```bash
-./bin/schermo-agenti --status            # stato degli agenti e stima, nel terminale
-./bin/schermo-agenti --status --links    # più il link che apre ogni sessione
-./bin/schermo-agenti --menu              # il menu della barra, come testo
-./bin/schermo-agenti --snapshot out.png  # la schermata nera, come immagine
-./bin/schermo-agenti --preview           # la schermata nera, subito
+./bin/schermo-agenti --status            # agent status and estimate, in the terminal
+./bin/schermo-agenti --status --links    # plus the link that opens each session
+./bin/schermo-agenti --menu              # the menu, as text
+./bin/schermo-agenti --snapshot out.png  # the black screen, as an image
+./bin/schermo-agenti --preview           # the black screen, right now
 ```
 
-## Perché il Mac non si spegneva
+Add `-AppleLanguages "(it)"` or `"(en)"` to try a language.
 
-Controlla chi tiene acceso cosa:
+## Why the Mac would not sleep
+
+Check what is keeping what awake:
 
 ```bash
 pmset -g assertions
 ```
 
-L'app Claude tiene sveglio solo il **sistema** (`NoIdleSleepAssertion`), non lo
-schermo. Ma se un'altra app tiene acceso lo **schermo** (`NoDisplaySleepAssertion`),
-macOS non fa partire né il salvaschermo né lo stop, perché il sistema non dorme
-finché lo schermo è acceso. Nel nostro caso era Antigravity, per giorni interi:
-per questo è nella lista `--ignore` di default.
+The Claude app only keeps the **system** awake (`NoIdleSleepAssertion`), not the
+screen. But if another app keeps the **screen** on (`NoDisplaySleepAssertion`), macOS
+starts neither the screensaver nor sleep, because the system does not sleep while the
+screen is on. In our case it was Antigravity, for days on end: that is why it is in the
+`--ignore` list by default.
 
-## Limiti
+## Limits
 
-- **La schermata nera non blocca il Mac**: al ritorno non chiede la password.
-  La chiede di nuovo quando lo schermo si spegne davvero.
-- Legge file interni di Claude, Codex, Droid, Antigravity e Grok Build e usa i link
-  `claude://code/continue?session=…`, `codex://threads/…` e `factory-desktop://sessions/…`. Non sono interfacce
-  documentate: un aggiornamento di quelle app può far sparire i loro agenti
-  dalla schermata (il resto continua a funzionare).
-- La stima del tempo è una media: se un passo è molto più lungo degli altri
-  (una build, dei test), sbaglia per difetto finché quel passo non finisce.
-- Nella Dynamic Island c'è posto per poche attività. Se è già occupata, per esempio
-  da un video in riproduzione e da un'altra attività di sistema, macOS può non
-  mostrare quella degli agenti. L'elenco al passaggio del mouse funziona comunque,
-  e il conteggio resta nella barra dei menu.
-- L'elenco al passaggio del mouse lo disegna l'app, perché le attività di sistema si
-  aprono solo con un clic. Prima di macOS 27.3 e sui Mac Intel è disegnata dall'app
-  anche l'isola chiusa: può sovrapporsi alle attività di sistema.
-- L'isola può coprire le voci di menu più vicine al ritaglio.
-- Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
-  la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
-  ⌘ + trascina.
+- **The black screen does not lock the Mac**: it does not ask for your password when
+  you come back. It asks again once the screen has really turned off.
+- It reads internal files of Claude, Codex, Droid, Antigravity and Grok Build, and uses
+  the links `claude://code/continue?session=…`, `codex://threads/…` and
+  `factory-desktop://sessions/…`. None of these are documented interfaces: an update to
+  one of those apps can make its agents disappear from the screen (the rest keeps
+  working).
+- The time estimate is an average: if one step is much longer than the others (a build,
+  some tests), it is too low until that step finishes.
+- The Dynamic Island has room for few activities. If it is already taken, for example
+  by a playing video and another system activity, macOS may not show the agents' one.
+  The list on hover still works, and the count stays in the menu bar.
+- The app draws the list you see on hover, because system activities only open with a
+  click. Before macOS 27.3 and on Intel Macs the app draws the closed island too, and it
+  can overlap system activities.
+- The island can cover the menu items closest to the cutout.
+- On MacBooks with a notch, if the menu bar is full the icon can end up under the notch.
+  The first time it runs it asks for a spot near the clock; move it with ⌘ + drag.
 
-Progetto indipendente, non affiliato ad Anthropic.
+An independent project, not affiliated with Anthropic.
 
-## Licenza
+## License
 
 MIT

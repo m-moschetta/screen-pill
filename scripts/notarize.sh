@@ -4,7 +4,7 @@
 # Uso: TEAM_ID=XXXXXXXXXX ./scripts/notarize.sh   (dopo make-app.sh)
 set -e
 ROOT="${0:A:h:h}"
-: "${TEAM_ID:?Serve TEAM_ID, il codice del team Apple Developer}"
+: "${TEAM_ID:?Set TEAM_ID to your Apple Developer team ID}"
 APP="$ROOT/dist/Screen Pill.app"
 [[ -d "$APP" ]] || { mkdir -p "$ROOT/dist"; ditto -x -k "$ROOT/dist/ScreenPill.zip" "$ROOT/dist"; }
 VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
@@ -43,11 +43,11 @@ cat > "$WORK/opzioni.plist" <<EOF
 </dict></plist>
 EOF
 
-echo "Firmo e invio ad Apple…"
+echo "Signing and sending to Apple…"
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$WORK/opzioni.plist" \
   -exportPath "$WORK/invio" -allowProvisioningUpdates > "$WORK/invio.log" 2>&1 || { tail -20 "$WORK/invio.log"; exit 1; }
 
-echo "Aspetto l'esito…"
+echo "Waiting for the result…"
 for i in {1..60}; do
   rm -rf "$WORK/pronta"
   xcodebuild -exportNotarizedApp -archivePath "$ARCHIVE" -exportPath "$WORK/pronta" > "$WORK/esito.log" 2>&1 && break
@@ -60,4 +60,4 @@ ditto "$WORK/pronta/Screen Pill.app" "$APP"
 xcrun stapler validate "$APP"
 spctl -a -t exec "$APP"
 (cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent "Screen Pill.app" ScreenPill.zip)
-echo "Notarizzata: $ROOT/dist/ScreenPill.zip ($VERSION)"
+echo "Notarized: $ROOT/dist/ScreenPill.zip ($VERSION)"

@@ -69,11 +69,11 @@ final class ActivityPill: SystemPill {
         do {
             let a = try Activity.request(attributes: AgentiAttributes(), content: content, pushType: nil)
             activity = a; lastState = state; lastSent = Date(); failures = 0
-            log("attività nativa avviata: \(busy.count) agenti al lavoro")
+            log(tr("attività nativa avviata: \(busy.count) agenti al lavoro", "native activity started: \(busy.count) agents working"))
             watch(a)
         } catch {
             failures += 1
-            log("attività nativa rifiutata (\(failures)): \(error)")
+            log(tr("attività nativa rifiutata (\(failures)): \(error)", "native activity rejected (\(failures)): \(error)"))
             if failures == 3 { onUnavailable?() }
         }
     }
@@ -103,7 +103,7 @@ final class ActivityPill: SystemPill {
             for await s in a.activityStateUpdates {
                 guard let self, !Task.isCancelled, self.activity?.id == a.id else { return }
                 if s == .ended || s == .dismissed {
-                    log("attività nativa terminata da macOS: \(s)")
+                    log(tr("attività nativa terminata da macOS: \(s)", "native activity ended by macOS: \(s)"))
                     self.hiddenByUser = s == .dismissed
                     self.activity = nil; self.lastState = nil
                     return

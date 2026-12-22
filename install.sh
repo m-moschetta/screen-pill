@@ -43,4 +43,4 @@ fi
 # macOS accetta l'attività nativa solo da un'app registrata.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
 open -g "$DEST"
-echo "Installata in $DEST. Log: ~/Library/Logs/schermo-agenti.log"
+echo "Installed in $DEST. Log: ~/Library/Logs/schermo-agenti.log"

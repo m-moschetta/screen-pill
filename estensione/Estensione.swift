@@ -30,7 +30,7 @@ struct AttivitaAgenti: Widget {
                     Text("\(c.state.alLavoro)").monospacedDigit()
                 }
                 .opacity(c.isStale ? 0.4 : 1)
-                .accessibilityLabel("\(c.state.alLavoro) agenti al lavoro")
+                .accessibilityLabel(tr("\(c.state.alLavoro) agenti al lavoro", "\(c.state.alLavoro) agents working"))
             } compactTrailing: {
                 Text(c.isStale ? "" : c.state.tempo).monospacedDigit().foregroundStyle(.secondary)
             } minimal: {
@@ -46,7 +46,7 @@ private struct Conteggio: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(verde).frame(width: 7, height: 7)
-            Text(stato.alLavoro == 1 ? "1 agente" : "\(stato.alLavoro) agenti").font(.headline)
+            Text(stato.alLavoro == 1 ? tr("1 agente", "1 agent") : tr("\(stato.alLavoro) agenti", "\(stato.alLavoro) agents")).font(.headline)
         }
     }
 }

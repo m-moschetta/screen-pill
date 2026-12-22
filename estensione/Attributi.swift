@@ -1,7 +1,12 @@
-// Dati dell'attività nativa, condivisi tra l'app e l'estensione che la disegna.
+// Ciò che l'app e l'estensione condividono: la lingua e i dati dell'attività nativa.
+import Foundation
+
+/// Italiano se è la prima lingua scelta (del Mac o dell'app), altrimenti inglese.
+let inItaliano = Locale.preferredLanguages.first?.lowercased().hasPrefix("it") ?? false
+func tr(_ it: String, _ en: String) -> String { inItaliano ? it : en }
+
 #if arch(arm64) && canImport(ActivityKit)
 import ActivityKit
-import Foundation
 
 @available(macOS 27.3, *)
 struct AgentiAttributes: ActivityAttributes {

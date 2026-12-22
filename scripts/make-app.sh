@@ -3,7 +3,7 @@
 # Firma: con SIGN_IDENTITY="Developer ID Application: …" se ce l'hai, altrimenti firma locale (ad-hoc).
 set -e
 ROOT="${0:A:h:h}"
-VERSION="${VERSION:-1.3.0}"
+VERSION="${VERSION:-1.4.0}"
 APP="$ROOT/dist/Screen Pill.app"
 BUILD="$ROOT/dist/build"
 
@@ -37,6 +37,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleIdentifier</key><string>io.github.m-moschetta.screen-pill</string>
   <key>CFBundleExecutable</key><string>Screen Pill</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>it</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -62,6 +64,8 @@ cat > "$EXT/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>Screen Pill</string>
   <key>CFBundleIdentifier</key><string>io.github.m-moschetta.screen-pill.estensione</string>
   <key>CFBundleExecutable</key><string>EstensioneAgenti</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>it</string></array>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -89,5 +93,5 @@ codesign --verify --deep --strict "$APP"
 
 (cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent "Screen Pill.app" ScreenPill.zip)
 rm -rf "$BUILD"
-echo "Pronta: $APP"
-echo "Zip:    $ROOT/dist/ScreenPill.zip"
+echo "Ready: $APP"
+echo "Zip:   $ROOT/dist/ScreenPill.zip"

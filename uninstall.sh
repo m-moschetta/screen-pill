@@ -14,4 +14,4 @@ if [[ -f "$OLD" ]]; then
 fi
 defaults delete io.github.m-moschetta.screen-pill 2>/dev/null
 defaults delete io.github.m-moschetta.schermo-agenti 2>/dev/null
-echo "Disinstallata."
+echo "Uninstalled."
