@@ -1,4 +1,4 @@
-// Estensione WidgetKit: disegna l'attività nativa di Schermo Agenti nella Dynamic Island.
+// Estensione WidgetKit: disegna l'attività nativa di Screen Pill nella Dynamic Island.
 // L'elenco al passaggio del mouse invece lo disegna l'app (island.swift).
 import ActivityKit
 import SwiftUI

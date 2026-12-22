@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Crea dist/Schermo Agenti.app (universale: Apple Silicon e Intel) e dist/SchermoAgenti.zip.
+# Crea dist/Screen Pill.app (universale: Apple Silicon e Intel) e dist/ScreenPill.zip.
 # Firma: con SIGN_IDENTITY="Developer ID Application: …" se ce l'hai, altrimenti firma locale (ad-hoc).
 set -e
 ROOT="${0:A:h:h}"
-VERSION="${VERSION:-1.2.0}"
-APP="$ROOT/dist/Schermo Agenti.app"
+VERSION="${VERSION:-1.3.0}"
+APP="$ROOT/dist/Screen Pill.app"
 BUILD="$ROOT/dist/build"
 
 rm -rf "$ROOT/dist"
@@ -22,7 +22,7 @@ swiftc -O -parse-as-library -application-extension -module-name EstensioneAgenti
   -target arm64-apple-macos27.3 "$ROOT"/estensione/*.swift \
   -Xlinker -e -Xlinker _NSExtensionMain -o "$EXT/Contents/MacOS/EstensioneAgenti" & P3=$!
 wait $P1; wait $P2; wait $P3
-lipo -create "$BUILD"/schermo-agenti-* -output "$APP/Contents/MacOS/Schermo Agenti"
+lipo -create "$BUILD"/schermo-agenti-* -output "$APP/Contents/MacOS/Screen Pill"
 
 swift "$ROOT/scripts/icon.swift" "$BUILD/AppIcon.iconset"
 iconutil -c icns "$BUILD/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
@@ -32,10 +32,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Schermo Agenti</string>
-  <key>CFBundleDisplayName</key><string>Schermo Agenti</string>
-  <key>CFBundleIdentifier</key><string>io.github.m-moschetta.schermo-agenti</string>
-  <key>CFBundleExecutable</key><string>Schermo Agenti</string>
+  <key>CFBundleName</key><string>Screen Pill</string>
+  <key>CFBundleDisplayName</key><string>Screen Pill</string>
+  <key>CFBundleIdentifier</key><string>io.github.m-moschetta.screen-pill</string>
+  <key>CFBundleExecutable</key><string>Screen Pill</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -45,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSSupportsLiveActivities</key><true/>
   <key>CFBundleURLTypes</key>
   <array><dict>
-    <key>CFBundleURLName</key><string>io.github.m-moschetta.schermo-agenti</string>
+    <key>CFBundleURLName</key><string>io.github.m-moschetta.screen-pill</string>
     <key>CFBundleURLSchemes</key><array><string>schermoagenti</string></array>
   </dict></array>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
@@ -59,8 +59,8 @@ cat > "$EXT/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>EstensioneAgenti</string>
-  <key>CFBundleDisplayName</key><string>Schermo Agenti</string>
-  <key>CFBundleIdentifier</key><string>io.github.m-moschetta.schermo-agenti.estensione</string>
+  <key>CFBundleDisplayName</key><string>Screen Pill</string>
+  <key>CFBundleIdentifier</key><string>io.github.m-moschetta.screen-pill.estensione</string>
   <key>CFBundleExecutable</key><string>EstensioneAgenti</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
@@ -74,11 +74,20 @@ cat > "$EXT/Contents/Info.plist" <<EOF
 EOF
 
 # Prima l'estensione, con la sua sandbox, poi l'app che la contiene.
-codesign --force --options runtime --entitlements "$ROOT/estensione/Estensione.entitlements" --sign "${SIGN_IDENTITY:--}" "$EXT"
-codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$APP"
+# Con la firma locale macOS riconosce un'app dalla sua impronta esatta, che cambia a ogni
+# versione: l'elemento di login verrebbe rifiutato dopo ogni aggiornamento. Il requisito
+# basato sull'identificatore resta valido da una versione all'altra.
+ID="io.github.m-moschetta.screen-pill"
+sign() { # percorso, identificatore, altre opzioni
+  local target="$1" id="$2"; shift 2
+  local req=(); [[ -z "$SIGN_IDENTITY" ]] && req=(-r="designated => identifier \"$id\"")
+  codesign --force --options runtime $req "$@" --sign "${SIGN_IDENTITY:--}" "$target"
+}
+sign "$EXT" "$ID.estensione" --entitlements "$ROOT/estensione/Estensione.entitlements"
+sign "$APP" "$ID"
 codesign --verify --deep --strict "$APP"
 
-(cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent "Schermo Agenti.app" SchermoAgenti.zip)
+(cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent "Screen Pill.app" ScreenPill.zip)
 rm -rf "$BUILD"
 echo "Pronta: $APP"
-echo "Zip:    $ROOT/dist/SchermoAgenti.zip"
+echo "Zip:    $ROOT/dist/ScreenPill.zip"

@@ -1,24 +1,25 @@
-# Schermo Agenti
+# Screen Pill
 
 Un salvaschermo nero per i Mac con display OLED, pensato per chi lascia lavorare
 gli agenti (Claude Code, Codex, Droid, Antigravity, Grok Build) mentre si allontana.
+Fino alla versione 1.2 si chiamava **Schermo Agenti**.
 
 Mentre un agente lavora, il Mac resta sveglio. Il guaio è che spesso resta acceso
 anche lo schermo, e senza salvaschermo. Su un OLED il nero significa pixel spenti:
-Schermo Agenti copre lo schermo di nero e mostra soltanto, in grigio tenue, a che
+Screen Pill copre lo schermo di nero e mostra soltanto, in grigio tenue, a che
 punto è ogni agente. Quando hanno finito tutti, spegne lo schermo e il Mac torna
 a dormire da solo.
 
 ## Scarica
 
-[Scarica Schermo Agenti per Mac](https://github.com/m-moschetta/schermo-agenti/releases/latest/download/SchermoAgenti.zip)
+[Scarica Screen Pill per Mac](https://github.com/m-moschetta/schermo-agenti/releases/latest/download/ScreenPill.zip)
 
 L’app è universale (Apple Silicon e Intel) e richiede macOS 14.4 o successivo.
 
-1. Decomprimi lo ZIP e trascina **Schermo Agenti** in **Applicazioni**.
-2. L’app ha una firma locale, senza certificato Developer ID. Al primo avvio fai clic destro sull’app e scegli **Apri**. Se macOS la blocca, vai in **Impostazioni di Sistema → Privacy e sicurezza → Apri comunque**.
+1. Decomprimi lo ZIP e trascina **Screen Pill** in **Applicazioni**.
+2. Aprila. È firmata con Developer ID (THINKING SRL) e notarizzata da Apple.
 
-In alternativa, se hai scaricato l’app da questa pagina e ti fidi della provenienza, puoi rimuovere l’attributo di quarantena dal Terminale con `xattr -dr com.apple.quarantine "/Applications/Schermo Agenti.app"`.
+Se avevi Schermo Agenti, chiudila e spostala nel Cestino prima di aprire Screen Pill: le impostazioni restano.
 
 Al primo avvio l’app si aggiunge agli elementi di login. Per rimuoverla, deseleziona **Apri al login** nel menu dell’icona sulla barra dei menu.
 

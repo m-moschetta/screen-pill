@@ -1,4 +1,4 @@
-// Disegna l'icona di Schermo Agenti: schermo nero, anello verde tipo pomodoro
+// Disegna l'icona di Screen Pill: schermo nero, anello verde tipo pomodoro
 // e tre righe di stato in grigio. Uso: swift scripts/icon.swift <cartella.iconset>
 import AppKit
 

@@ -1,4 +1,4 @@
-// Schermo Agenti — salvaschermo nero per display OLED.
+// Screen Pill (prima Schermo Agenti) — salvaschermo nero per display OLED.
 //
 // Quando il Mac resta inattivo e ci sono sessioni di Claude Code al lavoro,
 // copre gli schermi di nero (pixel OLED spenti) e mostra solo, in grigio tenue,
@@ -415,14 +415,14 @@ final class MenuBar: NSObject, NSMenuDelegate {
         logItem.target = self
         menu.addItem(logItem)
 
-        // Come app (Schermo Agenti.app) si gestisce da sola; con install.sh ci pensa launchd.
+        // Solo quando gira come app: da terminale non c'è niente da gestire.
         if isAppBundle {
             menu.addItem(.separator())
             let login = NSMenuItem(title: "Apri al login", action: #selector(toggleLogin), keyEquivalent: "")
             login.target = self
             login.state = SMAppService.mainApp.status == .enabled ? .on : .off
             menu.addItem(login)
-            let quit = NSMenuItem(title: "Esci da Schermo Agenti", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            let quit = NSMenuItem(title: "Esci da Screen Pill", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             menu.addItem(quit)
         }
     }
@@ -723,7 +723,7 @@ final class Controller: NSObject {
         // Teniamo acceso lo schermo noi, finché la schermata è visibile.
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
                                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "Schermo Agenti: stato degli agenti" as CFString, &assertion)
+                                    "Screen Pill: stato degli agenti" as CFString, &assertion)
         shownAt = Date()
         island?.suspend(true)
         schedule(interval: 0.5)
@@ -752,8 +752,15 @@ final class Controller: NSObject {
 
 // MARK: - Main
 
-/// Vero quando gira dentro Schermo Agenti.app (scaricata), falso con install.sh o da terminale.
+/// Vero quando gira come app, falso da terminale.
 let isAppBundle = Bundle.main.bundleURL.pathExtension == "app"
+
+// Fino alla 1.2 l'app aveva un altro id: al primo avvio porta con sé le impostazioni.
+if isAppBundle, !UserDefaults.standard.bool(forKey: "impostazioniMigrate") {
+    let old = UserDefaults.standard.persistentDomain(forName: "io.github.m-moschetta.schermo-agenti") ?? [:]
+    for (k, v) in old where !k.hasPrefix("loginItem") && UserDefaults.standard.object(forKey: k) == nil { UserDefaults.standard.set(v, forKey: k) }
+    UserDefaults.standard.set(true, forKey: "impostazioniMigrate")
+}
 
 let cfg = Config.fromArgs()
 
@@ -807,7 +814,8 @@ if CommandLine.arguments.contains("--remove-login-item") {
     exit(0)
 }
 if isAppBundle {
-    // L'app scrive lo stesso registro della versione installata con install.sh.
+    // Registro e cartella del blocco tengono il nome di prima: così restano le
+    // impostazioni e una vecchia Schermo Agenti non può girare insieme a questa.
     let logPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log").path
     freopen(logPath, "a", stderr)
 }
@@ -832,16 +840,19 @@ let lockDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathCompo
 try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
 let lockFD = open(lockDir.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o644)
 if !cfg.preview && (flock(lockFD, LOCK_EX | LOCK_NB) != 0 || (isAppBundle && launchAgentAttivo())) {
-    log("Schermo Agenti è già in esecuzione: esco")
+    log("Screen Pill (o Schermo Agenti) è già in esecuzione: esco")
     exit(0)
 }
 
 if isAppBundle {
     // Al primo avvio si aggiunge agli elementi di login (si toglie dal menu).
-    if !CommandLine.arguments.contains("--no-login-item") && !UserDefaults.standard.bool(forKey: "loginItemConfigured") {
-        do { try SMAppService.mainApp.register(); log("aggiunta agli elementi di login") }
-        catch { log("elemento di login non aggiunto: \(error.localizedDescription)") }
-        UserDefaults.standard.set(true, forKey: "loginItemConfigured")
+    if !CommandLine.arguments.contains("--no-login-item") && UserDefaults.standard.string(forKey: "loginItemApp") != "Screen Pill" {
+        // Se macOS rifiuta (capita subito dopo aver tolto la versione vecchia) si riprova al prossimo avvio.
+        do {
+            try SMAppService.mainApp.register()
+            UserDefaults.standard.set("Screen Pill", forKey: "loginItemApp")
+            log("aggiunta agli elementi di login")
+        } catch { log("elemento di login non aggiunto: \(error.localizedDescription) (stato \(SMAppService.mainApp.status.rawValue))") }
     }
 }
 
