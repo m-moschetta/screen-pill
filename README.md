@@ -147,9 +147,9 @@ screen is on. In our case it was Antigravity, for days on end: that is why it is
 
 - **The black screen does not lock the Mac**: it does not ask for your password when
   you come back. It asks again once the screen has really turned off.
-- **The lid mode is experimental.** So far it has only been tried on one MacBook Pro, for
-  under a minute at a time: longer runs and the sleep at the end are not confirmed yet, so
-  check on the Mac the first times. While the lid is closed the Mac isn't locked; it locks
+- **The lid mode is experimental.** So far it has only been tried on one MacBook Pro, on
+  battery, for up to 4 minutes including the sleep at the end. Runs of hours are not
+  confirmed yet, so check on the Mac the first times. While the lid is closed the Mac isn't locked; it locks
   as you open it. Codex and Droid keep it awake for up to an hour while a long command
   writes nothing.
 - **Don't put the Mac in a bag while it works with the lid closed**: it stays on and

@@ -149,8 +149,8 @@ per questo è nella lista `--ignore` di default.
 - **La schermata nera non blocca il Mac**: al ritorno non chiede la password.
   La chiede di nuovo quando lo schermo si spegne davvero.
 - **La modalità a coperchio chiuso è sperimentale.** Finora è stata provata su un solo
-  MacBook Pro, per meno di un minuto alla volta: durate più lunghe e lo stop finale non
-  sono ancora confermati, quindi le prime volte controlla il Mac. Da chiuso il Mac non è
+  MacBook Pro, a batteria, fino a 4 minuti compreso lo stop finale. Durate di ore non sono
+  ancora confermate, quindi le prime volte controlla il Mac. Da chiuso il Mac non è
   bloccato: si blocca appena lo riapri. Codex e Droid lo tengono sveglio fino a un'ora se
   un comando lungo non scrive niente.
 - **Non mettere il Mac in borsa mentre lavora a coperchio chiuso**: resta acceso e
