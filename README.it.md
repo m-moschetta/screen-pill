@@ -53,6 +53,11 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   dal menu con **Mostra nella Dynamic Island**. Da macOS 27.3, su Apple Silicon,
   l'isola chiusa è una Live Activity di sistema: se c'è anche la musica, è macOS a
   decidere come mostrarle insieme.
+- **Continua a coperchio chiuso** (spenta finché non la attivi dal menu): mentre gli
+  agenti lavorano puoi chiudere il coperchio. Il Mac si blocca e resta sveglio, e sui
+  MacBook Pro con la mela luminosa la mela pulsa lentamente. Un minuto dopo che l'ultimo
+  agente ha finito, il Mac va in stop e la mela si spegne. Va in stop anche con la
+  batteria sotto il 20%, se scalda troppo o dopo 8 ore. Non serve la password.
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.
@@ -133,6 +138,12 @@ per questo è nella lista `--ignore` di default.
 
 - **La schermata nera non blocca il Mac**: al ritorno non chiede la password.
   La chiede di nuovo quando lo schermo si spegne davvero.
+- **Non mettere il Mac in borsa mentre lavora a coperchio chiuso**: resta acceso e
+  scalda. Attaccare o staccare l'alimentatore a coperchio chiuso può comunque mandarlo in
+  stop. Con un monitor esterno decide macOS, come al solito. Mentre gli agenti lavorano,
+  scegliere Stop dal menu Apple può spegnere solo lo schermo.
+- Coperchio e mela usano comandi di macOS non documentati: un aggiornamento può romperli.
+  Se l'app si blocca, un piccolo processo di guardia rimette tutto a posto.
 - Legge file interni di Claude, Codex, Droid, Antigravity e Grok Build e usa i link
   `claude://code/continue?session=…`, `codex://threads/…` e `factory-desktop://sessions/…`. Non sono interfacce
   documentate: un aggiornamento di quelle app può far sparire i loro agenti
@@ -150,6 +161,9 @@ per questo è nella lista `--ignore` di default.
 - Sui MacBook con la tacca, se la barra dei menu è piena l'icona può finire sotto
   la tacca. Al primo avvio chiede una posizione vicino all'orologio; spostala con
   ⌘ + trascina.
+
+Come si comandano coperchio e mela l'ha documentato
+[LogoLight](https://github.com/Ark0N/LogoLight) (MIT), di Ark0N.
 
 Progetto indipendente, non affiliato ad Anthropic.
 

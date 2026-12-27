@@ -50,6 +50,11 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   When they are all done, it goes back in. Turn it off in the menu with **Show in the
   Dynamic Island**. From macOS 27.3, on Apple silicon, the closed island is a system
   Live Activity: if music is playing too, macOS decides how to show them together.
+- **Keep working with the lid closed** (off until you turn it on in the menu): while
+  agents work you can close the lid. The Mac locks and stays awake, and on MacBook Pros
+  with an illuminated Apple logo the logo slowly pulses. A minute after the last agent
+  finishes, the Mac goes to sleep and the logo goes dark. It also sleeps on battery below
+  20%, if it gets too hot, or after 8 hours. No password needed.
 - **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu
   lists the sessions with their current step; click one to open it.
 
@@ -132,6 +137,12 @@ screen is on. In our case it was Antigravity, for days on end: that is why it is
 
 - **The black screen does not lock the Mac**: it does not ask for your password when
   you come back. It asks again once the screen has really turned off.
+- **Don't put the Mac in a bag while it works with the lid closed**: it stays on and
+  gets warm. Connecting or disconnecting the charger with the lid closed can still put it
+  to sleep. With an external display, macOS decides, as usual. While agents work,
+  choosing Sleep from the Apple menu may only turn the screen off.
+- Lid and logo use undocumented macOS commands, so a macOS update can break them. If the
+  app crashes, a small helper process puts everything back.
 - It reads internal files of Claude, Codex, Droid, Antigravity and Grok Build, and uses
   the links `claude://code/continue?session=…`, `codex://threads/…` and
   `factory-desktop://sessions/…`. None of these are documented interfaces: an update to
@@ -148,6 +159,9 @@ screen is on. In our case it was Antigravity, for days on end: that is why it is
 - The island can cover the menu items closest to the cutout.
 - On MacBooks with a notch, if the menu bar is full the icon can end up under the notch.
   The first time it runs it asks for a spot near the clock; move it with ⌘ + drag.
+
+How the lid and the logo are controlled was documented by
+[LogoLight](https://github.com/Ark0N/LogoLight) (MIT), by Ark0N.
 
 An independent project, not affiliated with Anthropic.
 

@@ -123,6 +123,7 @@ struct Agent {
     var openLink: String? = nil        // link che apre proprio questa conversazione
     var note: String? = nil            // dettaglio quando manca la lista dei passi
     var isBusy: Bool { status == "busy" }
+    var isWaiting: Bool { status == "waiting" }   // si è fermato ad aspettare una tua risposta
 }
 
 final class AgentReader {
@@ -308,7 +309,8 @@ func detailLine(_ a: Agent) -> String {
         detail = n
     }
     var state = a.isBusy ? tr("in corso da \(sinceText(a.since))", "running for \(sinceText(a.since))")
-        : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago") : a.status)
+        : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago")
+        : (a.isWaiting ? tr("aspetta una tua risposta", "waiting for your answer") : a.status))
     if let e = estimate(a) { state += "  ·  " + tr("fine tra ~\(durationText(e.remaining))", "done in ~\(durationText(e.remaining))") }
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
 }
@@ -331,6 +333,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     let reader: AgentReader
     var onShowNow: (() -> Void)?
     var onToggleIsland: (() -> Void)?
+    var onToggleLid: (() -> Void)?
+    weak var lid: LidMode?
 
     init(reader: AgentReader) {
         self.reader = reader
@@ -413,6 +417,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
             isl.state = Island.isEnabled ? .on : .off
             menu.addItem(isl)
         }
+        if LidMode.isSupported {
+            let l = NSMenuItem(title: tr("Continua a coperchio chiuso", "Keep working with the lid closed"), action: #selector(toggleLid), keyEquivalent: "")
+            l.target = self
+            l.state = LidMode.isEnabled ? .on : .off
+            l.subtitle = lid?.statusText
+            menu.addItem(l)
+        }
         let logItem = NSMenuItem(title: tr("Apri il registro", "Open the log"), action: #selector(openLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
@@ -456,6 +467,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
     @objc func showNow() { onShowNow?() }
     @objc func toggleIsland() { onToggleIsland?() }
+    @objc func toggleLid() { onToggleLid?() }
     @objc func openLog() {
         NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log"))
     }
@@ -575,6 +587,7 @@ final class Controller: NSObject {
     var timer: Timer?
     var menuBar: MenuBar?
     var island: Island?
+    let lid = LidMode()
     var manualUntil = Date.distantPast
     var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
 
@@ -593,11 +606,18 @@ final class Controller: NSObject {
             self?.setUpIsland()
         }
         setUpIsland()
+        menuBar?.lid = lid
+        menuBar?.onToggleLid = { [weak self] in self?.toggleLid() }
+        if LidMode.isSupported {
+            lid.onLidClosed = { [weak self] in self?.hide() }
+            lid.start()
+        }
         refresh()
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             NSCursor.unhide()
+            self?.lid.shutdown()
             self?.island?.shutdown()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -639,7 +659,26 @@ final class Controller: NSObject {
         reader.readAsync { [weak self] agents in
             self?.menuBar?.update(busy: agents.filter { $0.isBusy })
             self?.island?.update(agents)
+            self?.lid.update(agents)
         }
+    }
+
+    /// La prima volta spiega cosa succede, perché il Mac chiuso continua a scaldare.
+    func toggleLid() {
+        if !LidMode.isEnabled && !UserDefaults.standard.bool(forKey: "coperchioSpiegato") {
+            let a = NSAlert()
+            a.messageText = tr("Continuare a coperchio chiuso?", "Keep working with the lid closed?")
+            a.informativeText = tr("Mentre gli agenti lavorano puoi chiudere il coperchio: il Mac si blocca, la mela pulsa e, quando hanno finito, va in stop.\n\nNon metterlo in borsa mentre lavora: resta acceso e scalda. Va in stop comunque con la batteria sotto il \(LidMode.minBattery)% o se scalda troppo.",
+                                   "While agents work you can close the lid: the Mac locks, the logo pulses and, when they finish, it goes to sleep.\n\nDon't put it in a bag while it works: it stays on and gets warm. It sleeps anyway below \(LidMode.minBattery)% battery or if it gets too hot.")
+            a.addButton(withTitle: tr("Attiva", "Turn on"))
+            a.addButton(withTitle: tr("Annulla", "Cancel"))
+            NSApp.activate(ignoringOtherApps: true)
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            UserDefaults.standard.set(true, forKey: "coperchioSpiegato")
+        }
+        LidMode.isEnabled.toggle()
+        lid.evaluate()
+        refresh()
     }
 
     func schedule(interval: TimeInterval) {
@@ -651,6 +690,12 @@ final class Controller: NSObject {
     func tick() {
         let idle = systemIdleSeconds()
         let now = Date()
+
+        // A coperchio chiuso non c'è niente da mostrare: conta solo sapere quando finiscono.
+        if lid.isWorkingClosed {
+            if now.timeIntervalSince(lastMenuRefresh) >= 9 { lastMenuRefresh = now; refresh() }
+            return
+        }
 
         if let shownAt {
             // Qualsiasi tocco di mouse, trackpad o tastiera chiude la schermata.
@@ -762,6 +807,11 @@ if isAppBundle, !UserDefaults.standard.bool(forKey: "impostazioniMigrate") {
     let old = UserDefaults.standard.persistentDomain(forName: "io.github.m-moschetta.schermo-agenti") ?? [:]
     for (k, v) in old where !k.hasPrefix("loginItem") && UserDefaults.standard.object(forKey: k) == nil { UserDefaults.standard.set(v, forKey: k) }
     UserDefaults.standard.set(true, forKey: "impostazioniMigrate")
+}
+
+// Processo di guardia del coperchio (vedi lid.swift): non è un'altra copia dell'app.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == Lid.guardArgument, let pid = pid_t(CommandLine.arguments[2]) {
+    Lid.runGuard(for: pid)
 }
 
 let cfg = Config.fromArgs()

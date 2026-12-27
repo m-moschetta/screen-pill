@@ -1,0 +1,489 @@
+// Coperchio chiuso con gli agenti al lavoro: il Mac resta sveglio, la mela sul coperchio
+// pulsa finché lavorano e, quando hanno finito, il Mac va in stop da solo.
+//
+// Non serve la password, ma sono comandi di macOS senza documentazione ufficiale:
+//   - coperchio: kPMSetClamshellSleepState di IOPMrootDomain (dice se chiuderlo manda in stop);
+//   - mela: BrightnessSystemClient di CoreBrightness, solo sui MacBook Pro con la mela luminosa.
+// Come funzionano l'ha documentato LogoLight di Ark0N (licenza MIT):
+// https://github.com/Ark0N/LogoLight/blob/main/docs/corebrightnessd.md
+
+import Cocoa
+import IOKit
+import IOKit.ps
+import IOKit.pwr_mgt
+
+// MARK: - Coperchio
+
+enum Lid {
+    static let guardArgument = "--lid-guard"
+    /// Impostazione che resta vera finché lo stop alla chiusura è spento per causa nostra.
+    static let owedKey = "coperchioDaRipristinare"
+
+    private static func root<T>(_ body: (io_service_t) -> T?) -> T? {
+        let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard s != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(s) }
+        return body(s)
+    }
+
+    /// nil sui Mac senza coperchio.
+    static func isClosed() -> Bool? {
+        root { IORegistryEntryCreateCFProperty($0, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool }
+    }
+
+    /// Spegne o riaccende lo stop alla chiusura del coperchio. Riaccenderlo a coperchio
+    /// chiuso manda subito il Mac in stop. Il sistema lo ricorda anche se l'app muore.
+    @discardableResult
+    static func setSleepDisabled(_ disabled: Bool) -> Bool {
+        root { s -> Bool? in
+            var c: io_connect_t = 0
+            guard IOServiceOpen(s, mach_task_self_, 0, &c) == KERN_SUCCESS else { return nil }
+            defer { IOServiceClose(c) }
+            var v: UInt64 = disabled ? 1 : 0
+            return IOConnectCallScalarMethod(c, UInt32(kPMSetClamshellSleepState), &v, 1, nil, nil) == KERN_SUCCESS
+        } ?? false
+    }
+
+    /// Con un monitor esterno è già macOS a tenere sveglio il Mac chiuso, con lo stesso comando.
+    static func hasExternalDisplay() -> Bool {
+        var n: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetOnlineDisplayList(16, &ids, &n) == .success else { return false }
+        return ids.prefix(Int(n)).contains { CGDisplayIsBuiltin($0) == 0 }
+    }
+
+    /// Batteria in percentuale e alimentatore; nil senza batteria.
+    static func power() -> (percent: Int, plugged: Bool)? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for s in list {
+            guard let d = IOPSGetPowerSourceDescription(info, s)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let now = d[kIOPSCurrentCapacityKey] as? Int, let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
+            return (now * 100 / max, d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+        }
+        return nil
+    }
+
+    /// Blocca lo schermo: riaprendo il coperchio serve la password o Touch ID.
+    static func lockScreen() -> Bool {
+        typealias F = @convention(c) () -> Int32
+        guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW),
+              let f = dlsym(h, "SACLockScreenImmediate") else { return false }
+        return unsafeBitCast(f, to: F.self)() == 0
+    }
+
+    /// Processo di guardia: aspetta che l'app finisca, comunque finisca, e rimette tutto a posto.
+    static func runGuard(for pid: pid_t) -> Never {
+        func finish() -> Never {
+            Logo()?.restore(lidClosed: isClosed() == true)
+            if !hasExternalDisplay() { setSleepDisabled(false) }
+            exit(0)
+        }
+        signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGHUP, SIG_IGN)
+        let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        src.setEventHandler { finish() }
+        src.resume()
+        if kill(pid, 0) != 0 && errno == ESRCH { finish() }
+        dispatchMain()
+    }
+}
+
+// MARK: - Mela
+
+/// La mela luminosa. macOS la spegne a coperchio chiuso: le si dice che è aperto, e subito
+/// dopo si ridice alla tastiera e agli schermi che è chiuso, così si accende solo lei.
+final class Logo {
+    private typealias Get = @convention(c) (AnyObject, Selector, NSString) -> Unmanaged<AnyObject>?
+    private typealias Set = @convention(c) (AnyObject, Selector, AnyObject, NSString) -> Bool
+    private typealias SetOne = @convention(c) (AnyObject, Selector, AnyObject, NSString, UInt64) -> Bool
+    private let client: NSObject
+    private let getSel = NSSelectorFromString("copyPropertyForKey:")
+    private let setSel = NSSelectorFromString("setProperty:forKey:")
+    private let keyboardSel = NSSelectorFromString("setProperty:withKey:keyboardID:")
+    private let displaySel = NSSelectorFromString("setProperty:withKey:andDisplay:")
+    private var keyboards: [UInt64] = []
+
+    init?() {
+        guard dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil,
+              let type = NSClassFromString("BrightnessSystemClient") as? NSObject.Type,
+              type.instancesRespond(to: getSel), type.instancesRespond(to: setSel) else { return nil }
+        client = type.init()
+        guard get("LEPWMState") != nil else { return nil }      // Mac senza mela luminosa
+        let ids = NSSelectorFromString("copyKeyboardBacklightIDs")
+        if let k = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type, k.instancesRespond(to: ids) {
+            keyboards = (k.init().perform(ids)?.takeRetainedValue() as? [NSNumber])?.map(\.uint64Value) ?? []
+        }
+    }
+
+    private func get(_ key: String) -> Any? {
+        unsafeBitCast(client.method(for: getSel), to: Get.self)(client, getSel, key as NSString)?.takeRetainedValue()
+    }
+    private func set(_ key: String, _ v: NSNumber) {
+        _ = unsafeBitCast(client.method(for: setSel), to: Set.self)(client, setSel, v, key as NSString)
+    }
+    private func set(_ key: String, _ v: NSNumber, only sel: Selector, _ ids: [UInt64]) {
+        guard client.responds(to: sel) else { return }
+        let f = unsafeBitCast(client.method(for: sel), to: SetOne.self)
+        for id in ids { _ = f(client, sel, v, key as NSString, id) }
+    }
+
+    /// Falso se l'hai spenta tu: in quel caso non la tocchiamo.
+    var isEnabled: Bool { (get("LEBacklightMode") as? NSNumber)?.intValue != 0 }
+    /// Vero quando macOS ha finito di spegnere tutto per il coperchio chiuso.
+    var systemSawLidClosed: Bool { (get("CBClamshellState") as? NSNumber)?.intValue == 1 }
+    /// Quanto è accesa, da 0 a 1.
+    var level: Double { ((get("LEPWMState") as? [String: Any])?["Factor"] as? NSNumber)?.doubleValue ?? 0 }
+
+    func lightWithLidClosed(displayAsleep: Bool) {
+        if displayAsleep { set("DisplayPowerStateEvent", 2) }   // "schermo sveglio", altrimenti resta spenta
+        set("ClamshellUpdate", 0)
+        set("ClamshellUpdate", 1, only: keyboardSel, keyboards)
+        let displays = ((get("CBDisplayList") as? [String: Any])?["CBDisplayDeviceIDs"] as? [NSNumber])?.map(\.uint64Value) ?? []
+        set("ClamshellUpdate", 1, only: displaySel, displays)
+    }
+
+    /// Sfuma verso acceso o spento in `seconds`.
+    func fade(lit: Bool, over seconds: Double) {
+        set("LEPWMFactorFadeDuration", NSNumber(value: seconds))
+        set("DisplayLogicalState", lit ? 2 : 1)
+    }
+
+    /// Ridà la mela a macOS.
+    func restore(lidClosed: Bool) {
+        set("LEPWMFactorFadeDuration", 0)
+        set("DisplayLogicalState", 2)
+        if lidClosed { set("ClamshellUpdate", 1) }
+    }
+}
+
+// MARK: - Modalità
+
+/// Quello che la modalità chiede al sistema. È separato perché la logica si possa provare
+/// senza chiudere davvero il coperchio.
+struct LidSystem {
+    var isClosed: () -> Bool = { Lid.isClosed() == true }
+    var setSleepDisabled: (Bool) -> Void = { Lid.setSleepDisabled($0) }
+    var hasExternalDisplay: () -> Bool = Lid.hasExternalDisplay
+    var power: () -> (percent: Int, plugged: Bool)? = Lid.power
+    var thermal: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
+    var lockScreen: () -> Bool = Lid.lockScreen
+    var displaySleep: () -> Void = { displaySleepNow() }
+    var isDisplayAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    var logo: Logo? = Logo()
+    var now: () -> Date = Date.init
+    var startGuard: () -> Void = {
+        guard let exe = Bundle.main.executableURL else { return }
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = [Lid.guardArgument, "\(ProcessInfo.processInfo.processIdentifier)"]
+        p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { log(tr("coperchio: guardia non avviata: \(error.localizedDescription)", "lid: guard not started: \(error.localizedDescription)")) }
+    }
+}
+
+final class LidMode {
+    static let grace: TimeInterval = 60              // tra un passo e l'altro un agente può sembrare fermo
+    static let waitingLimit: TimeInterval = 10 * 60  // quanto lampeggia se un agente aspetta te
+    static let maxClosed: TimeInterval = 8 * 3600
+    static let minBattery = 20
+
+    private static let key = "continuaACoperchioChiuso"
+    static var isSupported: Bool { Lid.isClosed() != nil }
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    var onLidClosed: (() -> Void)?
+    var enabled: () -> Bool = { LidMode.isEnabled }
+
+    private let sys: LidSystem
+    private(set) var isHolding = false
+    /// Coperchio chiuso e agenti al lavoro, senza monitor esterni.
+    private(set) var isWorkingClosed = false
+    private var isClosed = false
+    /// Finito o fermato a coperchio chiuso: non si riparte finché non lo riapri.
+    private var stopped = false
+    private var owesSleep = false
+    private var guardStarted = false
+    private var busy = 0, waiting = 0
+    private var lastActive = Date.distantPast
+    private var closedAt = Date.distantPast
+    private var closedBattery: Int?
+    private var hotSince: Date?
+    private var assertions: [IOPMAssertionID] = []
+    private var displayAssertion: IOPMAssertionID = 0
+    private var activity: NSObjectProtocol?
+    private var keepTimer: Timer?
+    private var pulseTimer: Timer?
+    private var pulseLit = true
+    private var pulseBlinks = false
+    private var logoTries = 0
+    private var port: IONotificationPortRef?
+    private var notifier: io_object_t = 0
+
+    init(system: LidSystem = LidSystem()) { sys = system }
+
+    // MARK: avvio e fine
+
+    func start() {
+        // Se l'altra volta è finita male (app e guardia insieme), rimette lo stop alla chiusura.
+        if UserDefaults.standard.bool(forKey: Lid.owedKey) {
+            if !sys.hasExternalDisplay() { sys.setSleepDisabled(false) }
+            sys.logo?.restore(lidClosed: sys.isClosed())
+            UserDefaults.standard.set(false, forKey: Lid.owedKey)
+        }
+        isClosed = sys.isClosed()
+        observeLid()
+        if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+            Unmanaged<LidMode>.fromOpaque(ctx!).takeUnretainedValue().evaluate()
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.isHolding else { return }
+            self.takeAssertions()      // macOS riaccende lo stop alla chiusura dopo ogni risveglio
+            self.evaluate()
+        }
+        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.isWorkingClosed else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.relight() }
+        }
+    }
+
+    func shutdown() {
+        if isHolding || owesSleep { release(tr("l'app si chiude", "the app is quitting")) }
+    }
+
+    private func observeLid() {
+        guard let p = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != IO_OBJECT_NULL else { return }
+        defer { IOObjectRelease(root) }
+        IONotificationPortSetDispatchQueue(p, .main)
+        IOServiceAddInterestNotification(p, root, kIOGeneralInterest, { ctx, _, type, _ in
+            guard type == 0xE003_4100, let ctx else { return }      // kIOPMMessageClamshellStateChange
+            Unmanaged<LidMode>.fromOpaque(ctx).takeUnretainedValue().evaluate()
+        }, Unmanaged.passUnretained(self).toOpaque(), &notifier)
+        port = p
+    }
+
+    // MARK: decisioni
+
+    func update(_ agents: [Agent]) {
+        busy = agents.filter { $0.isBusy }.count
+        waiting = agents.filter { $0.isWaiting && sys.now().timeIntervalSince($0.since) < Self.waitingLimit }.count
+        evaluate()
+    }
+
+    /// Perché non si può tenere sveglio il Mac, o nil se va bene.
+    private func problem() -> String? {
+        if let p = sys.power(), !p.plugged, p.percent < Self.minBattery {
+            return tr("batteria al \(p.percent)%", "battery at \(p.percent)%")
+        }
+        let t = sys.thermal()
+        if t.rawValue >= ProcessInfo.ThermalState.serious.rawValue { if hotSince == nil { hotSince = sys.now() } } else { hotSince = nil }
+        if t == .critical || hotSince.map({ sys.now().timeIntervalSince($0) > 120 }) == true {
+            return tr("il Mac scalda troppo", "the Mac is too hot")
+        }
+        if isClosed && !sys.hasExternalDisplay() && sys.now().timeIntervalSince(closedAt) > Self.maxClosed {
+            return tr("chiuso da più di \(Int(Self.maxClosed / 3600)) ore", "closed for more than \(Int(Self.maxClosed / 3600)) hours")
+        }
+        return nil
+    }
+
+    func evaluate() {
+        let now = sys.now()
+        let external = sys.hasExternalDisplay()
+        let closed = sys.isClosed()
+        if closed != isClosed {
+            isClosed = closed
+            if closed { closedAt = now } else { stopped = false }
+        }
+        if busy + waiting > 0 { lastActive = now }
+
+        let trouble = problem()
+        let wants = enabled() && !stopped && now.timeIntervalSince(lastActive) < Self.grace
+        if wants && trouble == nil { hold() }
+        else if isHolding {
+            release(trouble ?? (enabled() ? tr("agenti finiti", "agents finished") : tr("modalità spenta", "mode turned off")))
+        }
+        // Monitor esterno staccato: solo ora si può rimettere lo stop alla chiusura.
+        if !isHolding && owesSleep && !external { giveBackLidSleep() }
+
+        // Chiuso senza niente da fare: il Mac sta andando in stop, non lo si risveglia.
+        if closed && !external && !isHolding { stopped = true }
+
+        let working = isHolding && closed && !external
+        if working != isWorkingClosed {
+            isWorkingClosed = working
+            if working { lidClosedWhileWorking() } else { lidReopened() }
+        }
+        if working { updatePulse() }
+    }
+
+    /// Una riga per il menu.
+    var statusText: String {
+        if !Self.isEnabled { return tr("La mela pulsa, poi il Mac va in stop", "The logo pulses, then the Mac sleeps") }
+        if let p = problem() { return tr("In pausa: \(p)", "Paused: \(p)") }
+        if isHolding && sys.hasExternalDisplay() { return tr("Con un monitor esterno decide macOS", "macOS decides with an external display") }
+        return isHolding ? tr("Attiva: puoi chiudere il coperchio", "On: you can close the lid")
+                         : tr("In attesa di un agente al lavoro", "Waiting for an agent to work")
+    }
+
+    // MARK: tenere sveglio
+
+    private func hold() {
+        if !isHolding {
+            isHolding = true
+            owesSleep = true
+            UserDefaults.standard.set(true, forKey: Lid.owedKey)
+            if !guardStarted { sys.startGuard(); guardStarted = true }
+            // Niente App Nap: i timer devono restare puntuali anche a coperchio chiuso.
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Screen Pill")
+            takeAssertions()
+            // macOS può riscrivere l'impostazione per conto suo: la si ripete.
+            let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.evaluate() }
+            t.tolerance = 0.5
+            RunLoop.main.add(t, forMode: .common)
+            keepTimer = t
+            let mela = sys.logo.map { $0.isEnabled ? tr("si accende", "will light up") : tr("spenta da te", "turned off by you") } ?? tr("non comandabile su questo Mac", "not controllable on this Mac")
+            log(tr("coperchio: puoi chiuderlo, gli agenti continuano (mela: \(mela))", "lid: you can close it, agents keep going (logo: \(mela))"))
+        }
+        sys.setSleepDisabled(true)
+    }
+
+    private func takeAssertions() {
+        let old = assertions
+        assertions = [kIOPMAssertionTypePreventSystemSleep, kIOPMAssertionTypePreventUserIdleSystemSleep].compactMap {
+            var id: IOPMAssertionID = 0
+            let r = IOPMAssertionCreateWithName($0 as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                tr("Screen Pill: agenti al lavoro", "Screen Pill: agents working") as CFString, &id)
+            return r == kIOReturnSuccess ? id : nil
+        }
+        old.forEach { IOPMAssertionRelease($0) }
+    }
+
+    private func release(_ why: String) {
+        let sleeps = isWorkingClosed
+        log(tr("coperchio: \(why), ", "lid: \(why), ") + (sleeps ? tr("vado in stop", "going to sleep") : tr("si torna al comportamento normale", "back to normal")))
+        isHolding = false
+        keepTimer?.invalidate(); keepTimer = nil
+        stopPulse()
+        if sleeps { stopped = true; logSummary(); isWorkingClosed = false }
+        assertions.forEach { IOPMAssertionRelease($0) }
+        assertions = []
+        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+        if !sys.hasExternalDisplay() { giveBackLidSleep() }
+    }
+
+    private func giveBackLidSleep() {
+        sys.setSleepDisabled(false)      // a coperchio chiuso il Mac va in stop qui
+        owesSleep = false
+        UserDefaults.standard.set(false, forKey: Lid.owedKey)
+    }
+
+    // MARK: coperchio chiuso e riaperto
+
+    private func lidClosedWhileWorking() {
+        closedBattery = sys.power()?.percent
+        log(tr("coperchio chiuso con \(busy) agenti al lavoro", "lid closed with \(busy) agents working") + (closedBattery.map { ", \(tr("batteria", "battery")) \($0)%" } ?? ""))
+        onLidClosed?()
+        if !sys.lockScreen() { log(tr("coperchio: schermo non bloccato", "lid: screen not locked")) }
+        startPulse()
+        // Dietro il coperchio lo schermo consuma e basta.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.isWorkingClosed else { return }
+            self.sys.displaySleep()
+        }
+    }
+
+    private func lidReopened() {
+        stopPulse()
+        logSummary()
+        // Il Mac era sveglio: lo schermo va riacceso.
+        var id: IOPMAssertionID = 0
+        IOPMAssertionDeclareUserActivity("Screen Pill" as CFString, kIOPMUserActiveLocal, &id)
+        if id != 0 { IOPMAssertionRelease(id) }
+    }
+
+    private func logSummary() {
+        let min = Int(sys.now().timeIntervalSince(closedAt) / 60)
+        var s = tr("coperchio: \(min) min da chiuso", "lid: \(min) min closed")
+        if let a = closedBattery, let b = sys.power()?.percent { s += ", \(tr("batteria", "battery")) \(a)% → \(b)%" }
+        log(s)
+    }
+
+    // MARK: mela
+
+    private func startPulse() {
+        guard let logo = sys.logo, logo.isEnabled else { return }
+        logoTries = 0
+        func whenReady(_ tries: Int) {
+            guard isWorkingClosed else { return }
+            // Se si scrive prima che macOS abbia gestito la chiusura, poi la rispegne lui.
+            if !logo.systemSawLidClosed && tries < 20 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { whenReady(tries + 1) }
+                return
+            }
+            relight()
+        }
+        whenReady(0)
+    }
+
+    private func relight() {
+        guard isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
+        let asleep = sys.isDisplayAsleep()
+        logo.lightWithLidClosed(displayAsleep: asleep)
+        pulseLit = false
+        schedulePulse()
+        // Si è accesa davvero? Guarda il livello più alto in un respiro intero.
+        var top = 0.0
+        for i in 1...16 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.5) { top = max(top, logo.level) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.3) { [weak self] in
+            guard let self, self.isWorkingClosed else { return }
+            let where_ = asleep ? tr("schermo spento", "display off") : tr("schermo acceso", "display on")
+            log(tr("mela: livello massimo \(String(format: "%.2f", top)) (\(where_))", "logo: top level \(String(format: "%.2f", top)) (\(where_))"))
+            guard top < 0.2, self.sys.isDisplayAsleep(), self.displayAssertion == 0, self.logoTries < 2 else { return }
+            // A schermo spento non si accende: si tiene acceso lo schermo dietro il coperchio.
+            self.logoTries += 1
+            IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                        "Screen Pill: logo" as CFString, &self.displayAssertion)
+            var id: IOPMAssertionID = 0
+            IOPMAssertionDeclareUserActivity("Screen Pill" as CFString, kIOPMUserActiveLocal, &id)
+            if id != 0 { IOPMAssertionRelease(id) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.relight() }
+        }
+    }
+
+    private func updatePulse() {
+        let blinks = waiting > 0
+        guard pulseTimer != nil, blinks != pulseBlinks else { return }
+        schedulePulse()
+    }
+
+    /// Respiro lento mentre lavorano, lampeggio veloce se un agente aspetta una tua risposta.
+    private func schedulePulse() {
+        pulseTimer?.invalidate()
+        pulseBlinks = waiting > 0
+        let step = pulseBlinks ? 0.7 : 3.0, fade = pulseBlinks ? 0.3 : 2.8
+        let beat = { [weak self] in
+            guard let self else { return }
+            self.pulseLit.toggle()
+            self.sys.logo?.fade(lit: self.pulseLit, over: fade)
+        }
+        beat()
+        let t = Timer(timeInterval: step, repeats: true) { _ in beat() }
+        RunLoop.main.add(t, forMode: .common)
+        pulseTimer = t
+    }
+
+    private func stopPulse() {
+        if displayAssertion != 0 { IOPMAssertionRelease(displayAssertion); displayAssertion = 0 }
+        guard pulseTimer != nil else { return }
+        pulseTimer?.invalidate(); pulseTimer = nil
+        sys.logo?.restore(lidClosed: sys.isClosed())
+    }
+}
