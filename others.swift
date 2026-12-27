@@ -86,16 +86,69 @@ final class OtherAgentsReader {
         let base = home.appendingPathComponent(".codex/sessions")
         guard FileManager.default.fileExists(atPath: base.path) else { return [] }
         loadCodexTitles()
-        let df = DateFormatter(); df.dateFormat = "yyyy/MM/dd"
+        // Il file sta nella cartella del giorno in cui è nata la conversazione, che si può
+        // riprendere anche settimane dopo: si guardano tutti, ma si leggono solo i recenti.
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let all = FileManager.default.enumerator(at: base, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [] }
         var agents: [Agent] = []
-        for back in 0...1 {
-            let day = base.appendingPathComponent(df.string(from: Date().addingTimeInterval(Double(-back) * 86400)))
-            guard let files = try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil) else { continue }
-            for f in files where f.pathExtension == "jsonl" {
-                if let a = cached(f, { parseCodex(f, mtime: $0) }) { agents.append(a) }
-            }
+        for case let f as URL in all where f.pathExtension == "jsonl" {
+            guard let m = try? f.resourceValues(forKeys: Set(keys)).contentModificationDate,
+                  Date().timeIntervalSince(m) < recentWindow else { continue }
+            if let a = cached(f, { parseCodex(f, mtime: $0) }) { agents.append(a) }
         }
         return agents
+    }
+
+    /// Inizio e fine dell'ultimo turno e lista dei passi, letti dal registro della conversazione.
+    private struct CodexTurn {
+        var offset: UInt64 = 0      // fin dove si è già letto
+        var started: Date?, ended: Date?
+        var plan: [(String, String)] = []
+
+        mutating func add(_ text: String) {
+            for o in jsonLines(text, containing: ["task_started", "task_complete", "turn_aborted", "update_plan"]) {
+                let p = o["payload"] as? [String: Any] ?? [:]
+                let ts = isoDate(o["timestamp"])
+                switch (o["type"] as? String, p["type"] as? String) {
+                case ("event_msg", "task_started"): started = ts
+                case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): ended = ts
+                case ("response_item", "function_call") where p["name"] as? String == "update_plan":
+                    if let args = (p["arguments"] as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }),
+                       let steps = args["plan"] as? [[String: Any]] {
+                        plan = steps.map { ($0["step"] as? String ?? "", $0["status"] as? String ?? "pending") }
+                    }
+                default: break
+                }
+            }
+        }
+    }
+
+    private var codexTurns: [String: CodexTurn] = [:]
+
+    /// Un turno lungo scrive molti MB, quindi il suo inizio può essere lontano dalla fine del
+    /// file: la prima volta si torna indietro finché non lo si trova, poi si legge solo il nuovo.
+    private func codexTurn(_ url: URL) -> CodexTurn {
+        guard let fh = try? FileHandle(forReadingFrom: url), let size = try? fh.seekToEnd() else { return CodexTurn() }
+        defer { try? fh.close() }
+        /// Legge da `start` fino all'ultima riga completa.
+        func read(from start: UInt64, into t: inout CodexTurn) {
+            try? fh.seek(toOffset: start)
+            guard let data = try? fh.read(upToCount: Int(size - start)), let nl = data.lastIndex(of: 0x0A) else { t.offset = start; return }
+            t.add(String(decoding: data[...nl], as: UTF8.self))
+            t.offset = start + UInt64(data.distance(from: data.startIndex, to: nl)) + 1
+        }
+        if var t = codexTurns[url.path], t.offset <= size {
+            if t.offset < size { read(from: t.offset, into: &t) }
+            codexTurns[url.path] = t
+            return t
+        }
+        var window: UInt64 = 1_500_000
+        while true {
+            var t = CodexTurn()
+            read(from: size > window ? size - window : 0, into: &t)
+            if t.started != nil || t.ended != nil || window >= size { codexTurns[url.path] = t; return t }
+            window *= 4
+        }
     }
 
     private func loadCodexTitles() {
@@ -116,22 +169,8 @@ final class OtherAgentsReader {
         let cwd = meta["cwd"] as? String ?? ""
         let project = (cwd as NSString).lastPathComponent
 
-        var started: Date?, ended: Date?
-        var plan: [(String, String)] = []
-        for o in jsonLines(readChunk(url, tail: true, bytes: 1_500_000), containing: ["task_started", "task_complete", "turn_aborted", "update_plan"]) {
-            let p = o["payload"] as? [String: Any] ?? [:]
-            let ts = isoDate(o["timestamp"])
-            switch (o["type"] as? String, p["type"] as? String) {
-            case ("event_msg", "task_started"): started = ts
-            case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): ended = ts
-            case ("response_item", "function_call") where p["name"] as? String == "update_plan":
-                if let args = (p["arguments"] as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }),
-                   let steps = args["plan"] as? [[String: Any]] {
-                    plan = steps.map { ($0["step"] as? String ?? "", $0["status"] as? String ?? "pending") }
-                }
-            default: break
-            }
-        }
+        let turn = codexTurn(url)
+        let started = turn.started, ended = turn.ended
         let open = started != nil && (ended == nil || ended! < started!)
         let busy = open && Date().timeIntervalSince(mtime) < staleBusy
 
@@ -141,7 +180,7 @@ final class OtherAgentsReader {
             title = shortTitle(msg)
         }
         var a = Agent(name: title ?? project, status: busy ? "busy" : "idle",
-                      since: busy ? (started ?? mtime) : (ended ?? mtime), project: title == nil ? "" : project, plan: summarize(plan))
+                      since: busy ? (started ?? mtime) : (ended ?? mtime), project: title == nil ? "" : project, plan: summarize(turn.plan))
         a.source = "Codex"
         a.appBundle = "com.openai.codex"
         if !id.isEmpty { a.openLink = "codex://threads/\(id)" }
