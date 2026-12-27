@@ -7,9 +7,10 @@
 //
 // Da macOS 27.3 la pillola chiusa è un'attività nativa (systempill.swift), così macOS
 // la fa convivere con Musica, timer e le altre. Le attività native però si aprono solo
-// con un clic: l'elenco al passaggio del mouse resta nostro, in una finestra che sta un
-// livello sotto l'isola di sistema. Dove l'attività nativa non c'è, disegniamo anche la
-// pillola.
+// con un clic: l'elenco al passaggio del mouse resta nostro. L'isola di sistema sta sempre
+// davanti, qualunque livello abbia la nostra finestra: finché l'elenco è aperto la pillola
+// nativa si ritira, così un clic non può aprire anche il riquadro di macOS sopra il nostro.
+// Dove l'attività nativa non c'è, disegniamo anche la pillola.
 
 import Cocoa
 import SwiftUI
@@ -247,6 +248,8 @@ final class Island {
     private var agents: [Agent] = []
     private static var loggedOpen = false
     private var pill = makeSystemPill()
+    private var watchTimer: Timer?        // con l'elenco aperto: macOS ha aperto un suo riquadro?
+    private var uncover: DispatchWorkItem?
     private var waitExit = false          // dopo un clic sulla pillola nativa, aspetta che il mouse esca
 
     init() {
@@ -265,7 +268,7 @@ final class Island {
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] _ in self?.pillClicked(at: NSEvent.mouseLocation) }) { monitors.append(m) }
     }
 
-    deinit { monitors.forEach(NSEvent.removeMonitor); refreshTimer?.invalidate(); pill?.end(wait: false); panel?.orderOut(nil) }
+    deinit { monitors.forEach(NSEvent.removeMonitor); stopRefreshing(); uncover?.cancel(); pill?.end(wait: false); panel?.orderOut(nil) }
 
     /// Chiude l'attività nativa prima di uscire.
     func shutdown() { pill?.end(wait: true) }
@@ -276,6 +279,7 @@ final class Island {
         if let model, model.geometry == IslandGeometry.current() { return }
         cancelPending(); stopRefreshing()
         panel?.orderOut(nil); panel = nil; model = nil
+        uncover?.cancel(); pill?.covered = false
         guard let g = IslandGeometry.current() else { pill?.end(wait: false); return }
         let m = IslandModel(geometry: g)
         m.systemPill = pill != nil
@@ -337,11 +341,12 @@ final class Island {
         guard suspended != on else { return }
         suspended = on
         if on {
-            cancelPending(); stopRefreshing()
+            cancelPending(); stopRefreshing(); uncover?.cancel()
             panel?.ignoresMouseEvents = true
             panel?.orderOut(nil)
             model?.phase = .hidden
         } else {
+            pill?.covered = false
             if pill != nil { panel?.orderFrontRegardless() }
             update(agents)
         }
@@ -380,7 +385,8 @@ final class Island {
     }
 
     private func open() {
-        guard let model, let panel, model.phase == .compact, !suspended else { return }
+        guard let model, let panel, model.phase == .compact, !suspended, !systemExpanded() else { return }
+        uncover?.cancel(); pill?.covered = true
         panel.ignoresMouseEvents = false
         withAnimation(animation(.spring(response: 0.42, dampingFraction: 0.76))) {
             model.agents = agents
@@ -393,12 +399,46 @@ final class Island {
             self.pointerMoved(to: NSEvent.mouseLocation)   // se il mouse è uscito senza eventi
             self.onNeedsRefresh?()
         }
+        // Un'altra attività (Musica, un timer) può sempre aprirsi con un clic: le si lascia il
+        // posto. Due conferme di fila, perché la nostra pillola ci mette un attimo a ritirarsi.
+        var seen = 0
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            seen = self.systemExpanded() ? seen + 1 : 0
+            if seen >= 2 { self.close() }
+        }
+    }
+
+    /// macOS ha un riquadro aperto sotto il ritaglio? Si guarda di chi è la finestra che
+    /// riceverebbe un clic lì: l'isola di sistema è di MenuBarAgent.
+    func systemExpanded() -> Bool {
+        guard let g = model?.geometry else { return false }
+        let n = NSWindow.windowNumber(at: NSPoint(x: g.centerX, y: g.screenFrame.maxY - g.cutout.height - 16), belowWindowWithWindowNumber: 0)
+        guard n > 0, n != panel?.windowNumber,
+              let w = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(n)) as? [[String: Any]])?.first else { return false }
+        return w[kCGWindowOwnerName as String] as? String == "MenuBarAgent"
+    }
+
+    /// Rimette la pillola nativa dopo che l'elenco si è chiuso, senza farla lampeggiare se il
+    /// mouse torna subito e senza disturbare un riquadro di macOS aperto.
+    private func uncoverLater() {
+        uncover?.cancel()
+        guard pill != nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model?.phase != .open else { return }
+            if self.systemExpanded() { self.uncoverLater(); return }
+            self.pill?.covered = false
+            if !self.suspended { self.pill?.sync(self.agents) }
+        }
+        uncover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func close() {
         guard let model, let panel, model.phase == .open else { return }
         cancelPending(); stopRefreshing()
         panel.ignoresMouseEvents = true
+        uncoverLater()
         guard agents.contains(where: { $0.isBusy }) else { retract(); return }
         withAnimation(animation(.spring(response: 0.36, dampingFraction: 0.86))) { model.phase = .compact }
     }
@@ -416,5 +456,5 @@ final class Island {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .easeOut(duration: 0.15) : a
     }
     private func cancelPending() { pending?.cancel(); pending = nil }
-    private func stopRefreshing() { refreshTimer?.invalidate(); refreshTimer = nil }
+    private func stopRefreshing() { refreshTimer?.invalidate(); refreshTimer = nil; watchTimer?.invalidate(); watchTimer = nil }
 }

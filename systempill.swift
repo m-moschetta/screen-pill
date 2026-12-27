@@ -13,6 +13,8 @@ import ActivityKit
 protocol SystemPill: AnyObject {
     /// Mostra, aggiorna o chiude l'attività secondo gli agenti al lavoro.
     func sync(_ agents: [Agent])
+    /// Vero mentre il nostro elenco è aperto: la pillola si ritira e non si riavvia.
+    var covered: Bool { get set }
     /// Chiude tutto; `wait` aspetta la conferma (quando l'app sta per uscire).
     func end(wait: Bool)
     /// Chiamata se macOS rifiuta l'attività più volte: l'isola torna a disegnarla da sé.
@@ -43,6 +45,15 @@ final class ActivityPill: SystemPill {
     private var chain: Task<Void, Never>?      // aggiornamenti in ordine, uno alla volta
     private var hiddenByUser = false           // nascosta con «Nascondi»: resta così finché non finiscono tutti
     private var failures = 0
+    private var resuming = false               // torna dopo l'elenco: niente riga nel registro
+
+    var covered = false {
+        didSet {
+            guard covered, !oldValue, activity != nil else { return }
+            end(wait: false)
+            resuming = true
+        }
+    }
 
     init() {
         // Attività rimaste da un'uscita improvvisa.
@@ -53,6 +64,7 @@ final class ActivityPill: SystemPill {
     func sync(_ agents: [Agent]) {
         let busy = agents.filter { $0.isBusy }.sorted { $0.since < $1.since }
         guard !busy.isEmpty else { hiddenByUser = false; end(wait: false); return }
+        guard !covered else { return }
         // Spenta in Impostazioni di Sistema, o nascosta: si rispetta la scelta.
         guard !hiddenByUser, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
@@ -69,7 +81,8 @@ final class ActivityPill: SystemPill {
         do {
             let a = try Activity.request(attributes: AgentiAttributes(), content: content, pushType: nil)
             activity = a; lastState = state; lastSent = Date(); failures = 0
-            log(tr("attività nativa avviata: \(busy.count) agenti al lavoro", "native activity started: \(busy.count) agents working"))
+            if !resuming { log(tr("attività nativa avviata: \(busy.count) agenti al lavoro", "native activity started: \(busy.count) agents working")) }
+            resuming = false
             watch(a)
         } catch {
             failures += 1

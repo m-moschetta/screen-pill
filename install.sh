@@ -42,5 +42,7 @@ fi
 
 # macOS accetta l'attività nativa solo da un'app registrata.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
-open -g "$DEST"
+# Subito dopo la sostituzione macOS può rifiutare l'avvio (errore -600): si riprova.
+for i in {1..5}; do open -g "$DEST" 2>/dev/null && break; sleep 1; done
+pgrep -f "^$DEST/Contents/MacOS/" >/dev/null || { sleep 2; pgrep -f "^$DEST/Contents/MacOS/" >/dev/null; } || { echo "Could not start $DEST: open it by hand."; exit 1; }
 echo "Installed in $DEST. Log: ~/Library/Logs/schermo-agenti.log"
