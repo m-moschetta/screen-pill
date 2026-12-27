@@ -128,6 +128,10 @@ struct Agent {
     var isWaiting: Bool { status == "waiting" || askedAt != nil }
     var waitingSince: Date { askedAt ?? since }
     var isActive: Bool { isBusy || isWaiting }
+    /// Se vale la pena tenere sveglio il Mac a coperchio chiuso; nil: basta che lavori.
+    /// Chi legge lo decide quando "al lavoro" non basta (vedi others.swift).
+    var keepAwake: Bool? = nil
+    var needsMacAwake: Bool { keepAwake ?? isBusy }
 }
 
 final class AgentReader {
@@ -713,8 +717,8 @@ final class Controller: NSObject {
         if !LidMode.isEnabled && !UserDefaults.standard.bool(forKey: "coperchioSpiegato") {
             let a = NSAlert()
             a.messageText = tr("Continuare a coperchio chiuso?", "Keep working with the lid closed?")
-            a.informativeText = tr("Mentre gli agenti lavorano puoi chiudere il coperchio: il Mac si blocca, la mela pulsa e, quando hanno finito, va in stop.\n\nNon metterlo in borsa mentre lavora: resta acceso e scalda. Va in stop comunque con la batteria sotto il \(LidMode.minBattery)% o se scalda troppo.",
-                                   "While agents work you can close the lid: the Mac locks, the logo pulses and, when they finish, it goes to sleep.\n\nDon't put it in a bag while it works: it stays on and gets warm. It sleeps anyway below \(LidMode.minBattery)% battery or if it gets too hot.")
+            a.informativeText = tr("Mentre gli agenti lavorano puoi chiudere il coperchio: la mela pulsa e, quando hanno finito, il Mac va in stop. Riaprendolo serve la password.\n\nNon metterlo in borsa mentre lavora: resta acceso e scalda. Va in stop comunque con la batteria sotto il \(LidMode.minBattery)% o se scalda troppo.",
+                                   "While agents work you can close the lid: the logo pulses and, when they finish, the Mac goes to sleep. Opening it asks for your password.\n\nDon't put it in a bag while it works: it stays on and gets warm. It sleeps anyway below \(LidMode.minBattery)% battery or if it gets too hot.")
             a.addButton(withTitle: tr("Attiva", "Turn on"))
             a.addButton(withTitle: tr("Annulla", "Cancel"))
             NSApp.activate(ignoringOtherApps: true)

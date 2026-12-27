@@ -75,17 +75,22 @@ enum Lid {
         return Double(-a) * Double(v) / 1_000_000
     }
 
-    /// Blocca lo schermo: riaprendo il coperchio serve la password o Touch ID.
+    /// Blocca lo schermo: serve la password o Touch ID.
     static func lockScreen() -> Bool {
         typealias F = @convention(c) () -> Int32
         guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW),
               let f = dlsym(h, "SACLockScreenImmediate") else { return false }
         return unsafeBitCast(f, to: F.self)() == 0
     }
+    static func isLocked() -> Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
 
     /// Processo di guardia: aspetta che l'app finisca, comunque finisca, e rimette tutto a posto.
     static func runGuard(for pid: pid_t) -> Never {
         func finish() -> Never {
+            // Con l'app sparisce anche il nero che copriva lo schermo: prima si blocca.
+            if isClosed() == true && !hasExternalDisplay() { _ = lockScreen() }
             Logo()?.restore(lidClosed: isClosed() == true)
             if !hasExternalDisplay() { setSleepDisabled(false) }
             exit(0)
@@ -221,6 +226,33 @@ enum BlinkPattern: String, CaseIterable {
 
 // MARK: - Modalità
 
+/// Il nero dietro il coperchio. Lo schermo deve restare acceso, o macOS spegne anche la mela,
+/// ma su un OLED il nero non consuma e non segna il pannello. La schermata di blocco starebbe
+/// davanti a qualsiasi finestra: per questo il blocco scatta quando riapri.
+enum LidCover {
+    private static var windows: [NSWindow] = []
+
+    static func show() {
+        guard windows.isEmpty else { return }
+        for screen in NSScreen.screens {
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
+            w.backgroundColor = .black
+            w.isOpaque = true
+            w.hasShadow = false
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            w.isReleasedWhenClosed = false
+            w.setFrame(screen.frame, display: true)
+            w.orderFrontRegardless()
+            windows.append(w)
+        }
+    }
+    static func hide() {
+        windows.forEach { $0.orderOut(nil) }
+        windows = []
+    }
+}
+
 /// Quello che la modalità chiede al sistema. È separato perché la logica si possa provare
 /// senza chiudere davvero il coperchio.
 struct LidSystem {
@@ -233,6 +265,8 @@ struct LidSystem {
     var displaySleep: () -> Void = { displaySleepNow() }
     var isDisplayAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
     var watts: () -> Double? = Lid.watts
+    var isLocked: () -> Bool = Lid.isLocked
+    var cover: (Bool) -> Void = { $0 ? LidCover.show() : LidCover.hide() }
     var logo: Logo? = Logo()
     var now: () -> Date = Date.init
     var startGuard: () -> Void = {
@@ -247,7 +281,7 @@ struct LidSystem {
 
 final class LidMode {
     static let grace: TimeInterval = 60              // tra un passo e l'altro un agente può sembrare fermo
-    static let waitingLimit: TimeInterval = 10 * 60  // quanto lampeggia se un agente aspetta te
+    static let waitingLimit: TimeInterval = 10 * 60  // quanto resta sveglio solo per chi aspetta te
     static let maxClosed: TimeInterval = 8 * 3600
     static let minBattery = 20
 
@@ -270,7 +304,9 @@ final class LidMode {
     private var stopped = false
     private var owesSleep = false
     private var guardStarted = false
-    private var busy = 0, waiting = 0
+    private var busy = 0
+    private var waiting = 0          // aspettano te: decide il lampeggio
+    private var waitingRecent = 0    // solo da poco: decide se restare svegli
     private var lastActive = Date.distantPast
     private var closedAt = Date.distantPast
     private var closedBattery: Int?
@@ -293,11 +329,12 @@ final class LidMode {
     func start() {
         // Se l'altra volta è finita male (app e guardia insieme), rimette lo stop alla chiusura.
         if UserDefaults.standard.bool(forKey: Lid.owedKey) {
-            if !sys.hasExternalDisplay() { sys.setSleepDisabled(false) }
+            // Con un monitor collegato ci pensa macOS: si rimette quando lo stacchi.
+            if sys.hasExternalDisplay() { owesSleep = true } else { giveBackLidSleep() }
             sys.logo?.restore(lidClosed: sys.isClosed())
-            UserDefaults.standard.set(false, forKey: Lid.owedKey)
         }
         isClosed = sys.isClosed()
+        if isClosed && !sys.hasExternalDisplay() { stopped = true }      // già chiuso: non lo si risveglia
         observeLid()
         if let src = IOPSNotificationCreateRunLoopSource({ ctx in
             Unmanaged<LidMode>.fromOpaque(ctx!).takeUnretainedValue().evaluate()
@@ -339,8 +376,12 @@ final class LidMode {
     // MARK: decisioni
 
     func update(_ agents: [Agent]) {
-        busy = agents.filter { $0.isBusy }.count
-        waiting = agents.filter { $0.isWaiting && sys.now().timeIntervalSince($0.waitingSince) < Self.waitingLimit }.count
+        func waits(under limit: TimeInterval) -> Int {
+            agents.filter { $0.isWaiting && sys.now().timeIntervalSince($0.waitingSince) < limit }.count
+        }
+        busy = agents.filter { $0.needsMacAwake }.count
+        waitingRecent = waits(under: Self.waitingLimit)
+        waiting = waits(under: Self.maxClosed)
         evaluate()
     }
 
@@ -354,7 +395,7 @@ final class LidMode {
         if t == .critical || hotSince.map({ sys.now().timeIntervalSince($0) > 120 }) == true {
             return tr("il Mac scalda troppo", "the Mac is too hot")
         }
-        if isClosed && !sys.hasExternalDisplay() && sys.now().timeIntervalSince(closedAt) > Self.maxClosed {
+        if isWorkingClosed && sys.now().timeIntervalSince(closedAt) > Self.maxClosed {
             return tr("chiuso da più di \(Int(Self.maxClosed / 3600)) ore", "closed for more than \(Int(Self.maxClosed / 3600)) hours")
         }
         return nil
@@ -366,15 +407,16 @@ final class LidMode {
         let closed = sys.isClosed()
         if closed != isClosed {
             isClosed = closed
-            if closed { closedAt = now } else { stopped = false }
+            if !closed { stopped = false }
         }
-        if busy + waiting > 0 { lastActive = now }
+        if busy + waitingRecent > 0 { lastActive = now }
 
         let trouble = problem()
-        let wants = enabled() && !stopped && now.timeIntervalSince(lastActive) < Self.grace
+        // Con un monitor esterno è già macOS a non andare in stop alla chiusura: non lo si tocca.
+        let wants = enabled() && !stopped && !external && now.timeIntervalSince(lastActive) < Self.grace
         if wants && trouble == nil { hold() }
         else if isHolding {
-            release(trouble ?? (enabled() ? tr("agenti finiti", "agents finished") : tr("modalità spenta", "mode turned off")))
+            release(trouble ?? (external ? tr("c'è un monitor esterno", "there is an external display") : enabled() ? tr("agenti finiti", "agents finished") : tr("modalità spenta", "mode turned off")))
         }
         // Monitor esterno staccato: solo ora si può rimettere lo stop alla chiusura.
         if !isHolding && owesSleep && !external { giveBackLidSleep() }
@@ -387,7 +429,7 @@ final class LidMode {
             isWorkingClosed = working
             if working { lidClosedWhileWorking() } else { lidReopened() }
         }
-        if working {
+        if isWorkingClosed {
             updatePulse()
             if let w = sys.watts() { wattSamples.append(w) }
         }
@@ -396,8 +438,8 @@ final class LidMode {
     /// Una riga per il menu.
     var statusText: String {
         if !Self.isEnabled { return tr("La mela pulsa, poi il Mac va in stop", "The logo pulses, then the Mac sleeps") }
+        if sys.hasExternalDisplay() { return tr("Con un monitor esterno decide macOS", "macOS decides with an external display") }
         if let p = problem() { return tr("In pausa: \(p)", "Paused: \(p)") }
-        if isHolding && sys.hasExternalDisplay() { return tr("Con un monitor esterno decide macOS", "macOS decides with an external display") }
         return isHolding ? tr("Attiva: puoi chiudere il coperchio", "On: you can close the lid")
                          : tr("In attesa di un agente al lavoro", "Waiting for an agent to work")
     }
@@ -436,12 +478,12 @@ final class LidMode {
     }
 
     private func release(_ why: String) {
-        let sleeps = isWorkingClosed
+        let sleeps = isWorkingClosed && !sys.hasExternalDisplay()
         log(tr("coperchio: \(why), ", "lid: \(why), ") + (sleeps ? tr("vado in stop", "going to sleep") : tr("si torna al comportamento normale", "back to normal")))
         isHolding = false
         keepTimer?.invalidate(); keepTimer = nil
         stopPulse()
-        if sleeps { stopped = true; logSummary(); isWorkingClosed = false }
+        if sleeps { stopped = true; logSummary(); isWorkingClosed = false; lockAndUncover() }
         assertions.forEach { IOPMAssertionRelease($0) }
         assertions = []
         if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
@@ -457,25 +499,42 @@ final class LidMode {
     // MARK: coperchio chiuso e riaperto
 
     private func lidClosedWhileWorking() {
+        closedAt = sys.now()
         closedBattery = sys.power()?.percent
         log(tr("coperchio chiuso con \(busy) agenti al lavoro", "lid closed with \(busy) agents working") + (closedBattery.map { ", \(tr("batteria", "battery")) \($0)%" } ?? ""))
         wattSamples = []
+        onLidClosed?()
         let lit = sys.logo?.isEnabled == true && !sys.isDisplayAsleep()
         if lit {
             IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                         tr("Screen Pill: mela accesa", "Screen Pill: logo lit") as CFString, &displayAssertion)
         }
-        onLidClosed?()
-        if !sys.lockScreen() { log(tr("coperchio: schermo non bloccato", "lid: screen not locked")) }
-        if lit { startPulse(); return }
+        if lit { sys.cover(true); startPulse(); return }
         // Senza mela da tenere accesa, lo schermo dietro il coperchio consuma e basta.
+        lockAndUncover()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.isWorkingClosed else { return }
             self.sys.displaySleep()
         }
     }
 
+    /// Blocca il Mac e toglie il nero solo quando la schermata di blocco è davvero comparsa.
+    private func lockAndUncover() {
+        if !sys.lockScreen() {
+            // Resta la strada di macOS: a schermo spento chiede la password, se è impostata.
+            log(tr("coperchio: schermo non bloccato, lo spengo", "lid: screen not locked, turning it off"))
+            sys.displaySleep()
+        }
+        func uncover(_ tries: Int) {
+            guard !isWorkingClosed else { return }      // richiuso nel frattempo: il nero serve ancora
+            if sys.isLocked() || tries == 0 { sys.cover(false); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { uncover(tries - 1) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { uncover(30) }
+    }
+
     private func lidReopened() {
+        lockAndUncover()
         stopPulse()
         logSummary()
         checkLogo()

@@ -14,6 +14,14 @@ import SQLite3
 private let recentWindow: TimeInterval = (Double(ProcessInfo.processInfo.environment["SCHERMO_AGENTI_RECENT_H"] ?? "") ?? 1) * 3600  // chi ha finito di recente resta in elenco (ore, default 1)
 private let staleBusy: TimeInterval = 15 * 60     // "al lavoro" ma fermo da 15 min: lo consideriamo finito
 
+private let staleTask: TimeInterval = 2 * 3600    // un'attività Grok ferma da più tempo non tiene sveglio il Mac
+
+/// Vero se l'app è aperta (sempre, nelle prove con una home finta).
+private func isAppOpen(_ bundle: String) -> Bool {
+    ProcessInfo.processInfo.environment["SCHERMO_AGENTI_HOME"] != nil
+        || !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+}
+
 private func stamp(_ url: URL) -> (size: UInt64, mtime: Date)? {
     guard let a = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
     return ((a[.size] as? NSNumber)?.uint64Value ?? 0, (a[.modificationDate] as? Date) ?? .distantPast)
@@ -188,6 +196,9 @@ final class OtherAgentsReader {
                       since: busy ? (started ?? mtime) : (ended ?? mtime), project: title == nil ? "" : project, plan: summarize(turn.plan))
         a.source = "Codex"
         if open { a.askedAt = turn.asked }
+        // Un comando lungo non scrive niente nel registro: finché il turno è aperto (e il file
+        // recente, vedi `cached`) il Mac chiuso resta sveglio anche se sembra fermo.
+        a.keepAwake = busy || (open && turn.asked == nil)
         a.appBundle = "com.openai.codex"
         if !id.isEmpty { a.openLink = "codex://threads/\(id)" }
         return a
@@ -250,6 +261,7 @@ final class OtherAgentsReader {
                       since: busy ? (lastUserAt ?? mtime) : (lastAt ?? mtime), project: isPrompt ? "" : project, plan: summarize(todos))
         a.source = "Droid"
         if lastType == "message", let q = asked { a.askedAt = q.at ?? mtime }
+        a.keepAwake = busy || (lastType == "message" && asked == nil)      // come per Codex
         a.appBundle = "com.electron.factory"
         // Factory apre la sessione con factory-desktop://sessions/<id> (rotta "/sessions/<id>" dell'app).
         if let id = start["id"] as? String, id.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil {
@@ -280,10 +292,12 @@ final class OtherAgentsReader {
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm:ss"; df.timeZone = TimeZone(identifier: "UTC")
         func date(_ s: String) -> Date? { df.date(from: String(s.prefix(19))) }   // "2026-12-17 22:17:28.86+00:00"
 
+        // Ad app chiusa nessuno lavora: uno stato "in corso" è rimasto lì da un'uscita improvvisa.
+        let appOpen = isAppOpen("com.google.antigravity")
         var agents: [Agent] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             let id = text(0), status = text(2)
-            let busy = status.contains("RUNNING") || status.contains("BUSY") || status.contains("CANCELING") || sqlite3_column_int(stmt, 3) != 0
+            let busy = appOpen && (status.contains("RUNNING") || status.contains("BUSY") || status.contains("CANCELING") || sqlite3_column_int(stmt, 3) != 0)
             let modified = date(text(4)) ?? .distantPast
             if !busy && Date().timeIntervalSince(modified) > recentWindow { continue }
             let project = text(7).split(separator: ",").first.map { (String($0).replacingOccurrences(of: "file://", with: "") as NSString).lastPathComponent } ?? ""
@@ -294,6 +308,7 @@ final class OtherAgentsReader {
                           plan: taskList(base.appendingPathComponent("brain/\(id)/task.md")))
             a.source = "Antigravity"
             a.appBundle = "com.google.antigravity"
+            a.keepAwake = busy && Date().timeIntervalSince(modified) < recentWindow
             if a.plan == nil { a.note = tr("\(sqlite3_column_int(stmt, 6)) passi", "\(sqlite3_column_int(stmt, 6)) steps") }
             agents.append(a)
         }
@@ -311,8 +326,7 @@ final class OtherAgentsReader {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accounts = root["accounts"] as? [String: Any] else { return [] }
         let bundle = "com.todesktop.230313mzl4w4u92"
-        let appOpen = ProcessInfo.processInfo.environment["SCHERMO_AGENTI_HOME"] != nil
-            || !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+        let appOpen = isAppOpen(bundle)
 
         func ms(_ v: Any?) -> Date? {
             if let n = v as? NSNumber { return Date(timeIntervalSince1970: n.doubleValue / 1000) }
@@ -342,6 +356,7 @@ final class OtherAgentsReader {
                           plan: summarize(children.map { ($0["title"] as? String ?? "", step($0["statusId"] as? String ?? "")) }))
             a.source = "Grok Build"
             a.appBundle = bundle
+            a.keepAwake = busy && Date().timeIntervalSince(updated) < staleTask    // una scheda può restare "in corso" per giorni
             if !busy { a.note = tr("da rivedere", "to review") }
             agents.append(a)
         }
