@@ -27,6 +27,11 @@ if [[ -d "$BEFORE" ]]; then
   rm -rf "$BEFORE"
 fi
 
+# A coperchio chiuso è l'app a tenere sveglio il Mac: chiuderla ora lo manderebbe in stop.
+while ioreg -r -k AppleClamshellState -d 1 | grep -q '"AppleClamshellState" = Yes' && pgrep -f -- "--lid-guard" >/dev/null; do
+  [[ -n "$WAITED" ]] || echo "Waiting for the lid to open…"; WAITED=1; sleep 2
+done
+
 # Chiude la copia in esecuzione, se c'è, e la sostituisce.
 pkill -TERM -f "^$DEST/Contents/MacOS/" 2>/dev/null || true
 for i in {1..20}; do pgrep -f "^$DEST/Contents/MacOS/" >/dev/null || break; sleep 0.3; done
