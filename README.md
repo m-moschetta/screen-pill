@@ -55,6 +55,12 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   with an illuminated Apple logo the logo slowly pulses. A minute after the last agent
   finishes, the Mac goes to sleep and the logo goes dark. It also sleeps on battery below
   20%, if it gets too hot, or after 8 hours. No password needed.
+- **An agent needs you**: when an agent stops to ask you something, it turns orange in
+  the menu bar, the island and the black screen. With the lid closed, the logo blinks
+  instead of pulsing; choose how in the menu (two flashes, fast, or three flashes). If
+  nothing else is working, the Mac sleeps after 10 minutes without an answer. Claude
+  Code reports it directly; for Codex and Droid only their questions are seen, not
+  Codex's requests to approve a command. Antigravity and Grok Build are not covered.
 - **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu
   lists the sessions with their current step; click one to open it.
 

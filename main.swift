@@ -123,7 +123,11 @@ struct Agent {
     var openLink: String? = nil        // link che apre proprio questa conversazione
     var note: String? = nil            // dettaglio quando manca la lista dei passi
     var isBusy: Bool { status == "busy" }
-    var isWaiting: Bool { status == "waiting" }   // si è fermato ad aspettare una tua risposta
+    var askedAt: Date? = nil           // ha una domanda aperta per te, da quando
+    /// Aspetta te: una risposta o un permesso. Codex intanto può anche continuare a lavorare.
+    var isWaiting: Bool { status == "waiting" || askedAt != nil }
+    var waitingSince: Date { askedAt ?? since }
+    var isActive: Bool { isBusy || isWaiting }
 }
 
 final class AgentReader {
@@ -277,7 +281,7 @@ func progressBar(_ p: PlanSummary) -> String {
 /// tempo trascorso / passi fatti (contando a metà quello in corso) × passi che restano.
 /// Serve almeno un passo completato; senza lista dei passi non c'è stima.
 func estimate(_ a: Agent, now: Date = Date()) -> (remaining: TimeInterval, elapsed: TimeInterval)? {
-    guard a.isBusy, let p = a.plan, p.total > 0, p.completed >= 1, p.completed < p.total else { return nil }
+    guard a.isBusy, !a.isWaiting, let p = a.plan, p.total > 0, p.completed >= 1, p.completed < p.total else { return nil }
     var start = a.since
     if let s = p.startedAt, s > start { start = s }
     let elapsed = now.timeIntervalSince(start)
@@ -302,17 +306,31 @@ func durationText(_ t: TimeInterval, short: Bool = false) -> String {
 /// Riga di dettaglio di un agente: avanzamento, passo in corso, da quanto.
 func detailLine(_ a: Agent) -> String {
     var detail = ""
-    if let p = a.plan, !(a.isBusy && p.allDone) {
+    if let p = a.plan, !(a.isActive && p.allDone) {
         detail = "\(progressBar(p))  \(p.completed)/\(p.total)"
-        if a.isBusy, let cur = p.current { detail += "  ·  \(cur)" }
+        if a.isActive, let cur = p.current { detail += "  ·  \(cur)" }
     } else if let n = a.note {
         detail = n
     }
-    var state = a.isBusy ? tr("in corso da \(sinceText(a.since))", "running for \(sinceText(a.since))")
-        : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago")
-        : (a.isWaiting ? tr("aspetta una tua risposta", "waiting for your answer") : a.status))
+    var state = a.isWaiting ? tr("aspetta una tua risposta da \(sinceText(a.waitingSince))", "waiting for your answer for \(sinceText(a.waitingSince))")
+        : a.isBusy ? tr("in corso da \(sinceText(a.since))", "running for \(sinceText(a.since))")
+        : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago") : a.status)
     if let e = estimate(a) { state += "  ·  " + tr("fine tra ~\(durationText(e.remaining))", "done in ~\(durationText(e.remaining))") }
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
+}
+
+/// "2 agenti al lavoro", "1 aspetta te" o tutti e due.
+func countText(_ active: [Agent]) -> String {
+    let w = active.filter { $0.isWaiting }.count, b = active.count - w
+    var parts: [String] = []
+    if b > 0 { parts.append(b == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(b) agenti al lavoro", "\(b) agents working")) }
+    if w > 0 { parts.append(w == 1 ? tr("1 aspetta te", "1 needs you") : tr("\(w) aspettano te", "\(w) need you")) }
+    return parts.isEmpty ? tr("Nessun agente al lavoro", "No agents working") : parts.joined(separator: " · ")
+}
+
+/// Prima chi aspetta te, poi chi lavora da più tempo.
+func activeFirst(_ agents: [Agent]) -> [Agent] {
+    agents.filter { $0.isActive }.sorted { $0.isWaiting != $1.isWaiting ? $0.isWaiting : $0.since < $1.since }
 }
 
 /// Apre la conversazione dell'agente; se non c'è un link valido, apre solo la sua app.
@@ -363,12 +381,16 @@ final class MenuBar: NSObject, NSMenuDelegate {
             t.append(NSAttributedString(string: "○", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
             b.toolTip = tr("Nessun agente al lavoro", "No agents working")
         } else {
-            t.append(NSAttributedString(string: "● ", attributes: [.font: font, .foregroundColor: NSColor.systemGreen]))
-            t.append(NSAttributedString(string: "\(busy.count)", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            // Arancione: aspettano te. Verde: al lavoro.
+            let w = busy.filter { $0.isWaiting }.count
+            for (n, color) in [(w, NSColor.systemOrange), (busy.count - w, NSColor.systemGreen)] where n > 0 {
+                t.append(NSAttributedString(string: t.length > 0 ? "  ● " : "● ", attributes: [.font: font, .foregroundColor: color]))
+                t.append(NSAttributedString(string: "\(n)", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            }
             if let s = soonest(busy) {
                 t.append(NSAttributedString(string: "  \(durationText(s.remaining, short: true))", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
             }
-            b.toolTip = busy.map { a in a.name + (estimate(a).map { " · " + tr("fine tra ~\(durationText($0.remaining))", "done in ~\(durationText($0.remaining))") } ?? "") }.joined(separator: "\n")
+            b.toolTip = busy.map { a in a.name + (a.isWaiting ? " · " + tr("aspetta te", "needs you") : "") + (estimate(a).map { " · " + tr("fine tra ~\(durationText($0.remaining))", "done in ~\(durationText($0.remaining))") } ?? "") }.joined(separator: "\n")
         }
         b.attributedTitle = t
     }
@@ -377,11 +399,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let agents = reader.read()
-        let busy = agents.filter { $0.isBusy }.sorted { $0.since < $1.since }
-        let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
+        let busy = activeFirst(agents)
+        let recent = agents.filter { !$0.isActive && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
         update(busy: busy)
 
-        var headText = busy.isEmpty ? tr("Nessun agente al lavoro", "No agents working") : (busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(busy.count) agenti al lavoro", "\(busy.count) agents working"))
+        var headText = countText(busy)
         if let s = soonest(busy) { headText += " · " + tr("hai circa \(durationText(s.remaining)) liberi", "about \(durationText(s.remaining)) free") }
         let head = NSMenuItem(title: headText, action: nil, keyEquivalent: "")
         head.isEnabled = false
@@ -394,8 +416,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
             if let l = clickLink(a) { info["link"] = l }
             mi.representedObject = info
             mi.subtitle = ([a.source, a.project].filter { !$0.isEmpty }.joined(separator: " · ")) + "  ·  " + detailLine(a)
-            let dot = NSImage(systemSymbolName: a.isBusy ? "circle.fill" : "checkmark.circle", accessibilityDescription: nil)
-            mi.image = dot?.withSymbolConfiguration(.init(paletteColors: [a.isBusy ? .systemGreen : .secondaryLabelColor]))
+            let dot = NSImage(systemSymbolName: a.isWaiting ? "questionmark.circle.fill" : a.isBusy ? "circle.fill" : "checkmark.circle", accessibilityDescription: nil)
+            mi.image = dot?.withSymbolConfiguration(.init(paletteColors: [a.isWaiting ? .systemOrange : a.isBusy ? .systemGreen : .secondaryLabelColor]))
             menu.addItem(mi)
         }
         busy.forEach(add)
@@ -423,6 +445,23 @@ final class MenuBar: NSObject, NSMenuDelegate {
             l.state = LidMode.isEnabled ? .on : .off
             l.subtitle = lid?.statusText
             menu.addItem(l)
+            if lid?.hasLogo == true {
+                let b = NSMenuItem(title: tr("Lampeggio se un agente aspetta te", "Blink when an agent needs you"), action: nil, keyEquivalent: "")
+                let sub = NSMenu(); sub.autoenablesItems = false
+                for p in BlinkPattern.allCases {
+                    let i = NSMenuItem(title: p.title, action: #selector(chooseBlink(_:)), keyEquivalent: "")
+                    i.target = self
+                    i.representedObject = p.rawValue
+                    i.state = p == BlinkPattern.current ? .on : .off
+                    sub.addItem(i)
+                }
+                sub.addItem(.separator())
+                let hint = NSMenuItem(title: tr("Scegliendo, la mela lo prova per qualche secondo", "Choosing one plays it on the logo for a few seconds"), action: nil, keyEquivalent: "")
+                hint.isEnabled = false
+                sub.addItem(hint)
+                b.submenu = sub
+                menu.addItem(b)
+            }
         }
         let logItem = NSMenuItem(title: tr("Apri il registro", "Open the log"), action: #selector(openLog), keyEquivalent: "")
         logItem.target = self
@@ -468,6 +507,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
     @objc func showNow() { onShowNow?() }
     @objc func toggleIsland() { onToggleIsland?() }
     @objc func toggleLid() { onToggleLid?() }
+    @objc func chooseBlink(_ sender: NSMenuItem) {
+        guard let p = (sender.representedObject as? String).flatMap(BlinkPattern.init(rawValue:)) else { return }
+        BlinkPattern.current = p
+        lid?.preview(p)
+    }
     @objc func openLog() {
         NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/schermo-agenti.log"))
     }
@@ -502,12 +546,12 @@ final class StatusView: NSView {
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"
         lines.append((attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight), 0))
 
-        let busy = agents.filter { $0.isBusy }
+        let busy = activeFirst(agents)
         let head: String
         if busy.isEmpty {
             head = finishedNote ? tr("Tutti gli agenti hanno finito · lo schermo si spegne tra poco", "All agents are done · the screen turns off soon") : tr("Nessun agente al lavoro", "No agents working")
         } else {
-            head = busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(busy.count) agenti al lavoro", "\(busy.count) agents working")
+            head = countText(busy)
         }
         lines.append((attr(head, 15, gray(0.42)), 4))
 
@@ -523,20 +567,21 @@ final class StatusView: NSView {
         }
 
         // Prima chi lavora, poi chi ha finito nell'ultima ora.
-        let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }
-        let shown = (busy.sorted { $0.since < $1.since } + recent.sorted { $0.since > $1.since }).prefix(8)
+        let recent = agents.filter { !$0.isActive && Date().timeIntervalSince($0.since) < 3600 }
+        let shown = (busy + recent.sorted { $0.since > $1.since }).prefix(8)
         for a in shown {
-            let dot: NSColor = a.isBusy ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1)
-                                        : (a.status == "idle" ? gray(0.25) : NSColor(red: 0.55, green: 0.40, blue: 0.15, alpha: 1))
+            let amber = NSColor(red: 0.62, green: 0.40, blue: 0.12, alpha: 1)
+            let dot: NSColor = a.isWaiting ? amber : a.isBusy ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1)
+                                        : (a.status == "idle" ? gray(0.25) : amber)
             let title = NSMutableAttributedString(attributedString: attr("●  ", 13, dot))
-            title.append(attr(a.name, 17, gray(a.isBusy ? 0.60 : 0.38), .medium))
+            title.append(attr(a.name, 17, gray(a.isActive ? 0.60 : 0.38), .medium))
             let tag = [a.source, a.project].filter { !$0.isEmpty }.joined(separator: " · ")
             title.append(attr("   \(tag)", 12, gray(0.26)))
             lines.append((title, 22))
 
             lines.append((attr("    " + detailLine(a), 13, gray(0.42)), 3))
         }
-        if agents.count > shown.count + agents.filter({ !$0.isBusy && Date().timeIntervalSince($0.since) >= 3600 }).count {
+        if agents.count > shown.count + agents.filter({ !$0.isActive && Date().timeIntervalSince($0.since) >= 3600 }).count {
             lines.append((attr("    …", 13, gray(0.3)), 3))
         }
 
@@ -657,7 +702,7 @@ final class Controller: NSObject {
     /// Rilegge gli agenti in background e aggiorna icona e isola.
     func refresh() {
         reader.readAsync { [weak self] agents in
-            self?.menuBar?.update(busy: agents.filter { $0.isBusy })
+            self?.menuBar?.update(busy: agents.filter { $0.isActive })
             self?.island?.update(agents)
             self?.lid.update(agents)
         }
@@ -704,7 +749,7 @@ final class Controller: NSObject {
                 lastRefresh = now
                 let agents = reader.read()
                 if agents.contains(where: { $0.isBusy }) { lastBusyAt = now }
-                menuBar?.update(busy: agents.filter { $0.isBusy })
+                menuBar?.update(busy: agents.filter { $0.isActive })
                 let finished = now.timeIntervalSince(lastBusyAt) > 0 && !agents.contains(where: { $0.isBusy })
                 for v in views { v.agents = agents; v.finishedNote = finished; v.needsDisplay = true }
                 if finished && now.timeIntervalSince(lastBusyAt) >= cfg.offAfter {
@@ -821,7 +866,7 @@ if cfg.statusOnly {
     print(tr("inattivo da", "idle for") + " \(Int(systemIdleSeconds()))s")
     print(tr("blocchi schermo legittimi", "legitimate screen holds") + ": \(legitimateDisplayHolders(ignore: cfg.ignore))")
     for a in agents {
-        var s = "[\(a.status)] \(a.source) · \(a.name) (\(a.project))"
+        var s = "[\(a.isWaiting ? "waiting" : a.status)] \(a.source) · \(a.name) (\(a.project))"
         if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
         if let e = estimate(a) { s += " · " + tr("fine tra ~\(durationText(e.remaining)) (trascorsi \(durationText(e.elapsed)))", "done in ~\(durationText(e.remaining)) (\(durationText(e.elapsed)) elapsed)") }
         if CommandLine.arguments.contains("--links"), let l = MenuBar.link(for: a) { s += "\n      → \(l)" }
@@ -848,10 +893,15 @@ app.setActivationPolicy(.accessory)
 // --menu: stampa il menu della barra come apparirebbe ora, ed esce.
 if CommandLine.arguments.contains("--menu") {
     let mb = MenuBar(reader: AgentReader())
+    let lid = LidMode()
+    mb.lid = lid
     let m = NSMenu()
     mb.menuNeedsUpdate(m)
     print("icona: \(mb.item.button?.attributedTitle.string ?? "")")
-    for i in m.items { print(i.isSeparatorItem ? "────" : "\(i.title)\(i.subtitle.map { "\n      \($0)" } ?? "")") }
+    for i in m.items {
+        print(i.isSeparatorItem ? "────" : "\(i.title)\(i.subtitle.map { "\n      \($0)" } ?? "")")
+        for s in i.submenu?.items ?? [] where !s.isSeparatorItem { print("      \(s.state == .on ? "✓" : "·") \(s.title)") }
+    }
     // --menu --click "Titolo": esegue la voce come se la cliccassi.
     if let c = CommandLine.arguments.firstIndex(of: "--click"), c + 1 < CommandLine.arguments.count,
        let item = m.items.first(where: { $0.title == CommandLine.arguments[c + 1] }), let action = item.action {

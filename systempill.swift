@@ -62,7 +62,7 @@ final class ActivityPill: SystemPill {
     }
 
     func sync(_ agents: [Agent]) {
-        let busy = agents.filter { $0.isBusy }.sorted { $0.since < $1.since }
+        let busy = activeFirst(agents)
         guard !busy.isEmpty else { hiddenByUser = false; end(wait: false); return }
         guard !covered else { return }
         // Spenta in Impostazioni di Sistema, o nascosta: si rispetta la scelta.
@@ -127,6 +127,7 @@ final class ActivityPill: SystemPill {
 
     private static func state(_ busy: [Agent]) -> AgentiAttributes.ContentState {
         .init(alLavoro: busy.count,
+              inAttesa: busy.filter { $0.isWaiting }.count,
               tempo: soonest(busy).map { durationText($0.remaining, short: true) } ?? "",
               righe: busy.prefix(4).map { a in
                   .init(nome: String(a.name.prefix(60)), dettaglio: String(rowDetail(a).prefix(90)), tempo: rowTime(a), fonte: a.source)

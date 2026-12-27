@@ -69,11 +69,12 @@ final class IslandModel: ObservableObject {
 
     init(geometry: IslandGeometry) { self.geometry = geometry }
 
-    var busy: [Agent] { agents.filter { $0.isBusy }.sorted { $0.since < $1.since } }
+    var busy: [Agent] { activeFirst(agents) }
+    var waiting: Int { agents.filter { $0.isWaiting }.count }
 
     /// Righe dell'isola aperta: chi lavora, poi chi ha finito nell'ultima ora.
     var rows: [Agent] {
-        let recent = agents.filter { !$0.isBusy && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
+        let recent = agents.filter { !$0.isActive && Date().timeIntervalSince($0.since) < 3600 }.sorted { $0.since > $1.since }
         let b = busy.prefix(7)
         return Array(b + recent.prefix(min(3, 8 - b.count)))
     }
@@ -82,6 +83,7 @@ final class IslandModel: ObservableObject {
 // MARK: - Vista
 
 private let islandGreen = Color(red: 0.30, green: 0.80, blue: 0.46)
+private let islandOrange = Color(red: 1.0, green: 0.62, blue: 0.20)
 
 struct IslandView: View {
     @ObservedObject var model: IslandModel
@@ -114,7 +116,7 @@ struct IslandView: View {
     private func compact(_ g: IslandGeometry) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
-                Circle().fill(islandGreen).frame(width: 7, height: 7)
+                Circle().fill(model.waiting > 0 ? islandOrange : islandGreen).frame(width: 7, height: 7)
                 Text("\(model.busy.count)").foregroundStyle(.white.opacity(0.9))
             }
             .frame(width: IslandGeometry.side)
@@ -127,15 +129,16 @@ struct IslandView: View {
         .lineLimit(1)
         .frame(height: g.barHeight)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.busy.count == 1 ? tr("1 agente al lavoro", "1 agent working") : tr("\(model.busy.count) agenti al lavoro", "\(model.busy.count) agents working"))
+        .accessibilityLabel(countText(model.busy))
     }
 
     private func open(_ g: IslandGeometry, _ rows: [Agent]) -> some View {
         VStack(spacing: 0) {
             // Intestazione ai due lati del ritaglio.
             HStack(spacing: 0) {
-                Text(model.busy.isEmpty ? tr("Tutto finito", "All done") : tr("\(model.busy.count) al lavoro", "\(model.busy.count) working"))
-                    .foregroundStyle(.white.opacity(0.9))
+                Text(model.busy.isEmpty ? tr("Tutto finito", "All done") : model.waiting > 0 ? (model.waiting == 1 ? tr("1 aspetta te", "1 needs you") : tr("\(model.waiting) aspettano te", "\(model.waiting) need you"))
+                     : tr("\(model.busy.count) al lavoro", "\(model.busy.count) working"))
+                    .foregroundStyle(model.waiting > 0 ? islandOrange : .white.opacity(0.9))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // Al centro c'è il ritaglio e, se è nativa, tutta la pillola di macOS.
                 Color.clear.frame(width: g.cutout.width + (model.systemPill ? 2 * IslandGeometry.side : 0))
@@ -161,7 +164,9 @@ struct IslandView: View {
 /// Riga di dettaglio breve: app, passi fatti, passo in corso.
 func rowDetail(_ a: Agent) -> String {
     var parts = [a.source]
-    if a.isBusy, let p = a.plan, !p.allDone {
+    if a.isWaiting {
+        parts.append(tr("aspetta una tua risposta", "waiting for your answer"))
+    } else if a.isBusy, let p = a.plan, !p.allDone {
         parts.append("\(p.completed)/\(p.total)")
         if let c = p.current { parts.append(c) }
     } else if let n = a.note { parts.append(n) }
@@ -171,6 +176,7 @@ func rowDetail(_ a: Agent) -> String {
 
 /// Tempo a destra: tra quanto finisce, altrimenti da quanto lavora.
 func rowTime(_ a: Agent) -> String {
+    if a.isWaiting { return durationText(Date().timeIntervalSince(a.waitingSince), short: true) }
     if let e = estimate(a) { return "~\(durationText(e.remaining, short: true))" }
     return a.isBusy ? durationText(Date().timeIntervalSince(a.since), short: true) : tr("finito", "done")
 }
@@ -184,7 +190,9 @@ private struct IslandRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Group {
-                    if agent.isBusy, let p = agent.plan, p.total > 0, !p.allDone {
+                    if agent.isWaiting {
+                        Image(systemName: "questionmark.circle.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(islandOrange)
+                    } else if agent.isBusy, let p = agent.plan, p.total > 0, !p.allDone {
                         // Anello: quanta parte dei passi è fatta.
                         ZStack {
                             Circle().stroke(.white.opacity(0.16), lineWidth: 2.5)
@@ -201,13 +209,13 @@ private struct IslandRow: View {
                 }
                 .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(agent.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(agent.isBusy ? 0.95 : 0.55))
-                    Text(rowDetail(agent)).font(.system(size: 11)).foregroundStyle(.white.opacity(agent.isBusy ? 0.55 : 0.35))
+                    Text(agent.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(agent.isActive ? 0.95 : 0.55))
+                    Text(rowDetail(agent)).font(.system(size: 11)).foregroundStyle(.white.opacity(agent.isActive ? 0.55 : 0.35))
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(rowTime(agent)).font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(agent.isBusy ? 0.7 : 0.35))
+                    .foregroundStyle(.white.opacity(agent.isActive ? 0.7 : 0.35))
             }
             .padding(.horizontal, 10)
             .frame(height: IslandGeometry.rowHeight)
@@ -315,7 +323,7 @@ final class Island {
         guard let model, let panel else { return }
         if suspended { return }
         pill?.sync(list)
-        let working = list.contains { $0.isBusy }
+        let working = list.contains { $0.isActive }
         if model.phase == .open {
             withAnimation(animation(.spring(response: 0.35, dampingFraction: 0.9))) { model.agents = list }
             return
@@ -327,7 +335,7 @@ final class Island {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.suspended, model.phase == .hidden else { return }
                 withAnimation(self.animation(.spring(response: 0.55, dampingFraction: 0.62))) { model.phase = .compact }
-                if self.pill == nil { log(tr("isola entrata: \(list.filter { $0.isBusy }.count) agenti al lavoro", "island shown: \(list.filter { $0.isBusy }.count) agents working")) }
+                if self.pill == nil { log(tr("isola entrata: \(list.filter { $0.isActive }.count) agenti al lavoro", "island shown: \(list.filter { $0.isActive }.count) agents working")) }
             }
         } else if !working && model.phase == .compact {
             retract()
@@ -439,7 +447,7 @@ final class Island {
         cancelPending(); stopRefreshing()
         panel.ignoresMouseEvents = true
         uncoverLater()
-        guard agents.contains(where: { $0.isBusy }) else { retract(); return }
+        guard agents.contains(where: { $0.isActive }) else { retract(); return }
         withAnimation(animation(.spring(response: 0.36, dampingFraction: 0.86))) { model.phase = .compact }
     }
 

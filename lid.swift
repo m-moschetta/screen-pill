@@ -185,6 +185,40 @@ final class Logo {
     }
 }
 
+/// Come lampeggia la mela quando un agente aspetta te. Lo sceglie l'utente dal menu.
+enum BlinkPattern: String, CaseIterable {
+    case double, fast, triple
+
+    struct Step { var lit: Bool; var seconds: Double; var fade: Double }
+
+    /// Il respiro lento di quando lavorano.
+    static let breathing = [Step(lit: true, seconds: 3, fade: 2.8), Step(lit: false, seconds: 3, fade: 2.8)]
+
+    var steps: [Step] {
+        func flashes(_ n: Int, pause: Double) -> [Step] {
+            (1...n).flatMap { [Step(lit: true, seconds: 0.22, fade: 0.05), Step(lit: false, seconds: $0 == n ? pause : 0.22, fade: 0.05)] }
+        }
+        switch self {
+        case .double: return flashes(2, pause: 2)
+        case .fast: return [Step(lit: true, seconds: 0.5, fade: 0.1), Step(lit: false, seconds: 0.5, fade: 0.1)]
+        case .triple: return flashes(3, pause: 4)
+        }
+    }
+    var title: String {
+        switch self {
+        case .double: return tr("Due lampi e pausa", "Two flashes, then a pause")
+        case .fast: return tr("Lampeggio veloce continuo", "Continuous fast blinking")
+        case .triple: return tr("Tre lampi e pausa lunga", "Three flashes, then a long pause")
+        }
+    }
+
+    private static let key = "lampeggioAttesa"
+    static var current: BlinkPattern {
+        get { UserDefaults.standard.string(forKey: key).flatMap(BlinkPattern.init(rawValue:)) ?? .double }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+}
+
 // MARK: - Modalità
 
 /// Quello che la modalità chiede al sistema. È separato perché la logica si possa provare
@@ -246,8 +280,8 @@ final class LidMode {
     private var activity: NSObjectProtocol?
     private var keepTimer: Timer?
     private var pulseTimer: Timer?
-    private var pulseLit = true
-    private var pulseBlinks = false
+    private var playing: BlinkPattern?       // nil: respiro lento
+    private var playID = 0
     private var wattSamples: [Double] = []
     private var port: IONotificationPortRef?
     private var notifier: io_object_t = 0
@@ -285,6 +319,7 @@ final class LidMode {
     }
 
     func shutdown() {
+        stopPulse()      // anche se stava provando un lampeggio
         if isHolding || owesSleep { release(tr("l'app si chiude", "the app is quitting")) }
     }
 
@@ -305,7 +340,7 @@ final class LidMode {
 
     func update(_ agents: [Agent]) {
         busy = agents.filter { $0.isBusy }.count
-        waiting = agents.filter { $0.isWaiting && sys.now().timeIntervalSince($0.since) < Self.waitingLimit }.count
+        waiting = agents.filter { $0.isWaiting && sys.now().timeIntervalSince($0.waitingSince) < Self.waitingLimit }.count
         evaluate()
     }
 
@@ -477,8 +512,7 @@ final class LidMode {
     private func relight() {
         guard isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
         logo.lightWithLidClosed()
-        pulseLit = false
-        schedulePulse()
+        playWhatFits()
         // Nel registro, se il LED si accende davvero: subito e dopo un paio di minuti.
         for start in [0.0, 120.0] {
             var top = 0.0
@@ -503,31 +537,57 @@ final class LidMode {
         }
     }
 
+    private var wanted: BlinkPattern? { waiting > 0 ? BlinkPattern.current : nil }
+
     private func updatePulse() {
-        let blinks = waiting > 0
-        guard pulseTimer != nil, blinks != pulseBlinks else { return }
-        schedulePulse()
+        if pulseTimer != nil, wanted != playing { playWhatFits() }
     }
 
-    /// Respiro lento mentre lavorano, lampeggio veloce se un agente aspetta una tua risposta.
-    private func schedulePulse() {
-        pulseTimer?.invalidate()
-        pulseBlinks = waiting > 0
-        let step = pulseBlinks ? 0.7 : 3.0, fade = pulseBlinks ? 0.3 : 2.8
-        let beat = { [weak self] in
-            guard let self else { return }
-            self.pulseLit.toggle()
-            self.sys.logo?.fade(lit: self.pulseLit, over: fade)
+    /// Respiro lento mentre lavorano, il lampeggio scelto se un agente aspetta te.
+    private func playWhatFits() {
+        playing = wanted
+        if let p = playing {
+            log(tr("mela: \(waiting) in attesa di te, lampeggio (\(p.title))", "logo: \(waiting) waiting for you, blinking (\(p.title))"))
         }
-        beat()
-        let t = Timer(timeInterval: step, repeats: true) { _ in beat() }
-        RunLoop.main.add(t, forMode: .common)
-        pulseTimer = t
+        play(playing?.steps ?? BlinkPattern.breathing)
+    }
+
+    /// Ripete i passi finché non parte un altro ritmo o `stopPulse`.
+    private func play(_ steps: [BlinkPattern.Step]) {
+        playID += 1
+        let id = playID
+        func run(_ i: Int) {
+            guard id == playID else { return }
+            let s = steps[i % steps.count]
+            sys.logo?.fade(lit: s.lit, over: s.fade)
+            pulseTimer?.invalidate()
+            let t = Timer(timeInterval: s.seconds, repeats: false) { _ in run(i + 1) }
+            RunLoop.main.add(t, forMode: .common)
+            pulseTimer = t
+        }
+        run(0)
+    }
+
+    var hasLogo: Bool { sys.logo != nil }
+
+    /// Fa vedere un lampeggio per qualche secondo, a coperchio aperto.
+    func preview(_ p: BlinkPattern) {
+        guard !isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
+        let cycle = p.steps.reduce(0) { $0 + $1.seconds }
+        let times = Int((6 / cycle).rounded(.up))
+        play([.init(lit: false, seconds: 0.8, fade: 0.2)] + (0..<times).flatMap { _ in p.steps })
+        let id = playID
+        let total = 0.8 + Double(times) * cycle
+        DispatchQueue.main.asyncAfter(deadline: .now() + total - 0.05) { [weak self] in
+            guard let self, self.playID == id, !self.isWorkingClosed else { return }
+            self.stopPulse()
+        }
     }
 
     private func stopPulse() {
         if displayAssertion != 0 { IOPMAssertionRelease(displayAssertion); displayAssertion = 0 }
         guard pulseTimer != nil else { return }
+        playID += 1
         pulseTimer?.invalidate(); pulseTimer = nil
         sys.logo?.restore(lidClosed: sys.isClosed())
     }

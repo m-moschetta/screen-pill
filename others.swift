@@ -104,19 +104,24 @@ final class OtherAgentsReader {
         var offset: UInt64 = 0      // fin dove si è già letto
         var started: Date?, ended: Date?
         var plan: [(String, String)] = []
+        var asked: Date?            // domanda per te ancora senza risposta
 
         mutating func add(_ text: String) {
-            for o in jsonLines(text, containing: ["task_started", "task_complete", "turn_aborted", "update_plan"]) {
+            for o in jsonLines(text, containing: ["task_started", "task_complete", "turn_aborted", "update_plan", "request_user_input", "\"role\":\"user\""]) {
                 let p = o["payload"] as? [String: Any] ?? [:]
                 let ts = isoDate(o["timestamp"])
                 switch (o["type"] as? String, p["type"] as? String) {
-                case ("event_msg", "task_started"): started = ts
-                case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): ended = ts
+                case ("event_msg", "task_started"): started = ts; asked = nil
+                case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): ended = ts; asked = nil
                 case ("response_item", "function_call") where p["name"] as? String == "update_plan":
                     if let args = (p["arguments"] as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }),
                        let steps = args["plan"] as? [[String: Any]] {
                         plan = steps.map { ($0["step"] as? String ?? "", $0["status"] as? String ?? "pending") }
                     }
+                // La risposta arriva come tuo messaggio. I permessi per i comandi invece non
+                // finiscono nel registro, quindi da qui non si vedono.
+                case ("response_item", "function_call") where (p["name"] as? String ?? "").hasPrefix("request_user_input"): asked = ts
+                case ("response_item", "message") where p["role"] as? String == "user": asked = nil
                 default: break
                 }
             }
@@ -182,6 +187,7 @@ final class OtherAgentsReader {
         var a = Agent(name: title ?? project, status: busy ? "busy" : "idle",
                       since: busy ? (started ?? mtime) : (ended ?? mtime), project: title == nil ? "" : project, plan: summarize(turn.plan))
         a.source = "Codex"
+        if open { a.askedAt = turn.asked }
         a.appBundle = "com.openai.codex"
         if !id.isEmpty { a.openLink = "codex://threads/\(id)" }
         return a
@@ -213,6 +219,7 @@ final class OtherAgentsReader {
 
         var lastType = "", lastUserAt: Date?, lastAt: Date?
         var todos: [(String, String)] = []
+        var asked: (id: String, at: Date?)?      // AskUser o piano da approvare, senza risposta
         for o in jsonLines(readChunk(url, tail: true, bytes: 1_000_000), containing: []) {
             let type = o["type"] as? String ?? ""
             guard type == "message" || type == "agent_turn_outcome" else { continue }
@@ -222,7 +229,11 @@ final class OtherAgentsReader {
             if m["role"] as? String == "user", let ts = isoDate(o["timestamp"]) {
                 // Un messaggio "user" fatto solo di risultati di strumenti non è un nuovo turno.
                 let content = m["content"] as? [[String: Any]] ?? []
-                if !content.allSatisfy({ $0["type"] as? String == "tool_result" }) { lastUserAt = ts }
+                if !content.allSatisfy({ $0["type"] as? String == "tool_result" }) { lastUserAt = ts; asked = nil }
+                if content.contains(where: { $0["tool_use_id"] as? String == asked?.id }) { asked = nil }
+            }
+            for c in (m["content"] as? [[String: Any]]) ?? [] where c["type"] as? String == "tool_use" && ["AskUser", "ExitSpecMode"].contains(c["name"] as? String ?? "") {
+                asked = (c["id"] as? String ?? "", isoDate(o["timestamp"]))
             }
             for c in (m["content"] as? [[String: Any]]) ?? [] where c["type"] as? String == "tool_use" && c["name"] as? String == "TodoWrite" {
                 if let list = (c["input"] as? [String: Any])?["todos"] as? [[String: Any]] {
@@ -238,6 +249,7 @@ final class OtherAgentsReader {
         var a = Agent(name: isPrompt ? project : shortTitle(raw), status: busy ? "busy" : "idle",
                       since: busy ? (lastUserAt ?? mtime) : (lastAt ?? mtime), project: isPrompt ? "" : project, plan: summarize(todos))
         a.source = "Droid"
+        if lastType == "message", let q = asked { a.askedAt = q.at ?? mtime }
         a.appBundle = "com.electron.factory"
         // Factory apre la sessione con factory-desktop://sessions/<id> (rotta "/sessions/<id>" dell'app).
         if let id = start["id"] as? String, id.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil {

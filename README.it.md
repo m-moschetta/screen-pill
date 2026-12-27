@@ -58,6 +58,12 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   MacBook Pro con la mela luminosa la mela pulsa lentamente. Un minuto dopo che l'ultimo
   agente ha finito, il Mac va in stop e la mela si spegne. Va in stop anche con la
   batteria sotto il 20%, se scalda troppo o dopo 8 ore. Non serve la password.
+- **Un agente aspetta te**: quando un agente si ferma per chiederti qualcosa diventa
+  arancione nella barra dei menu, nell'isola e nella schermata nera. A coperchio chiuso
+  la mela lampeggia invece di pulsare; scegli come dal menu (due lampi, veloce o tre
+  lampi). Se non lavora nessun altro, dopo 10 minuti senza risposta il Mac va in stop.
+  Claude Code lo segnala direttamente; per Codex e Droid si vedono solo le domande, non
+  i permessi che Codex chiede per i comandi. Antigravity e Grok Build non sono coperti.
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.

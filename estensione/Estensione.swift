@@ -10,6 +10,12 @@ struct EstensioneAgenti: WidgetBundle {
 }
 
 private let verde = Color(red: 0.30, green: 0.80, blue: 0.46)
+private let arancione = Color(red: 1.0, green: 0.62, blue: 0.20)
+
+private extension AgentiAttributes.ContentState {
+    /// Arancione se qualcuno aspetta te.
+    var colore: Color { inAttesa > 0 ? arancione : verde }
+}
 
 struct AttivitaAgenti: Widget {
     var body: some WidgetConfiguration {
@@ -26,7 +32,7 @@ struct AttivitaAgenti: Widget {
                 DynamicIslandExpandedRegion(.bottom) { Righe(stato: c.state) }
             } compactLeading: {
                 HStack(spacing: 4) {
-                    Circle().fill(verde).frame(width: 7, height: 7)
+                    Circle().fill(c.state.colore).frame(width: 7, height: 7)
                     Text("\(c.state.alLavoro)").monospacedDigit()
                 }
                 .opacity(c.isStale ? 0.4 : 1)
@@ -34,9 +40,9 @@ struct AttivitaAgenti: Widget {
             } compactTrailing: {
                 Text(c.isStale ? "" : c.state.tempo).monospacedDigit().foregroundStyle(.secondary)
             } minimal: {
-                Text("\(c.state.alLavoro)").monospacedDigit().foregroundStyle(verde).opacity(c.isStale ? 0.4 : 1)
+                Text("\(c.state.alLavoro)").monospacedDigit().foregroundStyle(c.state.colore).opacity(c.isStale ? 0.4 : 1)
             }
-            .keylineTint(verde)
+            .keylineTint(c.state.colore)
         }
     }
 }
@@ -45,7 +51,7 @@ private struct Conteggio: View {
     let stato: AgentiAttributes.ContentState
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(verde).frame(width: 7, height: 7)
+            Circle().fill(stato.colore).frame(width: 7, height: 7)
             Text(stato.alLavoro == 1 ? tr("1 agente", "1 agent") : tr("\(stato.alLavoro) agenti", "\(stato.alLavoro) agents")).font(.headline)
         }
     }

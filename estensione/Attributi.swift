@@ -26,7 +26,8 @@ struct AgentiAttributes: ActivityAttributes {
                 return c.url
             }
         }
-        var alLavoro: Int
+        var alLavoro: Int       // al lavoro o in attesa di te
+        var inAttesa: Int       // quanti di loro aspettano te
         var tempo: String        // tra quanto finisce il primo, es. "5′"; vuoto se non si sa
         var righe: [Riga]
     }
