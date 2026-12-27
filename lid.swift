@@ -65,6 +65,16 @@ enum Lid {
         return nil
     }
 
+    /// Watt che escono dalla batteria adesso; nil in carica o se non si sa.
+    static func watts() -> Double? {
+        let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard s != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(s) }
+        func n(_ k: String) -> Int64? { (IORegistryEntryCreateCFProperty(s, k as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.int64Value }
+        guard let a = n("InstantAmperage"), let v = n("Voltage"), a < 0 else { return nil }
+        return Double(-a) * Double(v) / 1_000_000
+    }
+
     /// Blocca lo schermo: riaprendo il coperchio serve la password o Touch ID.
     static func lockScreen() -> Bool {
         typealias F = @convention(c) () -> Int32
@@ -152,8 +162,9 @@ final class Logo {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.set("DisplayLogicalState", 2) }
     }
 
-    func lightWithLidClosed(displayAsleep: Bool) {
-        if displayAsleep { set("DisplayPowerStateEvent", 2) }   // "schermo sveglio", altrimenti resta spenta
+    /// Funziona solo con lo schermo acceso dietro il coperchio: quando va a riposo macOS
+    /// spegne anche la mela, e a coperchio chiuso non c'è modo di risvegliarlo.
+    func lightWithLidClosed() {
         set("ClamshellUpdate", 0)
         set("ClamshellUpdate", 1, only: keyboardSel, keyboards)
         let displays = ((get("CBDisplayList") as? [String: Any])?["CBDisplayDeviceIDs"] as? [NSNumber])?.map(\.uint64Value) ?? []
@@ -187,6 +198,7 @@ struct LidSystem {
     var lockScreen: () -> Bool = Lid.lockScreen
     var displaySleep: () -> Void = { displaySleepNow() }
     var isDisplayAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    var watts: () -> Double? = Lid.watts
     var logo: Logo? = Logo()
     var now: () -> Date = Date.init
     var startGuard: () -> Void = {
@@ -236,7 +248,7 @@ final class LidMode {
     private var pulseTimer: Timer?
     private var pulseLit = true
     private var pulseBlinks = false
-    private var logoTries = 0
+    private var wattSamples: [Double] = []
     private var port: IONotificationPortRef?
     private var notifier: io_object_t = 0
 
@@ -267,8 +279,8 @@ final class LidMode {
             self.evaluate()
         }
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.isWorkingClosed else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.relight() }
+            guard let self, self.isWorkingClosed, self.pulseTimer != nil else { return }
+            log(tr("mela: macOS ha spento lo schermo e quindi anche lei", "logo: macOS turned the display off, and the logo with it"))
         }
     }
 
@@ -340,7 +352,10 @@ final class LidMode {
             isWorkingClosed = working
             if working { lidClosedWhileWorking() } else { lidReopened() }
         }
-        if working { updatePulse() }
+        if working {
+            updatePulse()
+            if let w = sys.watts() { wattSamples.append(w) }
+        }
     }
 
     /// Una riga per il menu.
@@ -409,10 +424,16 @@ final class LidMode {
     private func lidClosedWhileWorking() {
         closedBattery = sys.power()?.percent
         log(tr("coperchio chiuso con \(busy) agenti al lavoro", "lid closed with \(busy) agents working") + (closedBattery.map { ", \(tr("batteria", "battery")) \($0)%" } ?? ""))
+        wattSamples = []
+        let lit = sys.logo?.isEnabled == true && !sys.isDisplayAsleep()
+        if lit {
+            IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                        tr("Screen Pill: mela accesa", "Screen Pill: logo lit") as CFString, &displayAssertion)
+        }
         onLidClosed?()
         if !sys.lockScreen() { log(tr("coperchio: schermo non bloccato", "lid: screen not locked")) }
-        startPulse()
-        // Dietro il coperchio lo schermo consuma e basta.
+        if lit { startPulse(); return }
+        // Senza mela da tenere accesa, lo schermo dietro il coperchio consuma e basta.
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.isWorkingClosed else { return }
             self.sys.displaySleep()
@@ -433,6 +454,7 @@ final class LidMode {
         let min = Int(sys.now().timeIntervalSince(closedAt) / 60)
         var s = tr("coperchio: \(min) min da chiuso", "lid: \(min) min closed")
         if let a = closedBattery, let b = sys.power()?.percent { s += ", \(tr("batteria", "battery")) \(a)% → \(b)%" }
+        if !wattSamples.isEmpty { s += String(format: tr(", in media %.1f W", ", %.1f W on average"), wattSamples.reduce(0, +) / Double(wattSamples.count)) }
         log(s)
     }
 
@@ -440,7 +462,6 @@ final class LidMode {
 
     private func startPulse() {
         guard let logo = sys.logo, logo.isEnabled else { return }
-        logoTries = 0
         func whenReady(_ tries: Int) {
             guard isWorkingClosed else { return }
             // Se si scrive prima che macOS abbia gestito la chiusura, poi la rispegne lui.
@@ -455,26 +476,18 @@ final class LidMode {
 
     private func relight() {
         guard isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
-        let asleep = sys.isDisplayAsleep()
-        logo.lightWithLidClosed(displayAsleep: asleep)
+        logo.lightWithLidClosed()
         pulseLit = false
         schedulePulse()
-        // Si è accesa davvero? Guarda il livello più alto in un respiro intero.
-        var top = 0.0
-        for i in 1...16 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.5) { top = max(top, logo.level) } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8.3) { [weak self] in
-            guard let self, self.isWorkingClosed else { return }
-            let where_ = asleep ? tr("schermo spento", "display off") : tr("schermo acceso", "display on")
-            log(tr("mela: livello massimo \(String(format: "%.2f", top)) (\(where_))", "logo: top level \(String(format: "%.2f", top)) (\(where_))"))
-            guard top < 0.2, self.sys.isDisplayAsleep(), self.displayAssertion == 0, self.logoTries < 2 else { return }
-            // A schermo spento non si accende: si tiene acceso lo schermo dietro il coperchio.
-            self.logoTries += 1
-            IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "Screen Pill: logo" as CFString, &self.displayAssertion)
-            var id: IOPMAssertionID = 0
-            IOPMAssertionDeclareUserActivity("Screen Pill" as CFString, kIOPMUserActiveLocal, &id)
-            if id != 0 { IOPMAssertionRelease(id) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.relight() }
+        // Nel registro, se il LED si accende davvero: subito e dopo un paio di minuti.
+        for start in [0.0, 120.0] {
+            var top = 0.0
+            for i in 1...16 { DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(i) * 0.5) { top = max(top, logo.level) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + start + 8.3) { [weak self] in
+                guard let self, self.isWorkingClosed else { return }
+                let sec = Int(self.sys.now().timeIntervalSince(self.closedAt))
+                log(tr("mela: livello massimo \(String(format: "%.2f", top)) dopo \(sec) s", "logo: top level \(String(format: "%.2f", top)) after \(sec) s"))
+            }
         }
     }
 
