@@ -443,6 +443,17 @@ final class MenuBar: NSObject, NSMenuDelegate {
             isl.state = Island.isEnabled ? .on : .off
             menu.addItem(isl)
         }
+        let away = NSMenuItem(title: tr("Quando ti allontani", "When you step away"), action: nil, keyEquivalent: "")
+        let awayMenu = NSMenu(); awayMenu.autoenablesItems = false
+        for mode in AwayMode.allCases {
+            let i = NSMenuItem(title: mode.title, action: #selector(chooseAway(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = mode.rawValue
+            i.state = mode == AwayMode.current ? .on : .off
+            awayMenu.addItem(i)
+        }
+        away.submenu = awayMenu
+        menu.addItem(away)
         if LidMode.isSupported {
             let l = NSMenuItem(title: tr("Continua a coperchio chiuso", "Keep working with the lid closed"), action: #selector(toggleLid), keyEquivalent: "")
             l.target = self
@@ -481,6 +492,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
             let quit = NSMenuItem(title: tr("Esci da Screen Pill", "Quit Screen Pill"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             menu.addItem(quit)
         }
+    }
+
+    @objc func chooseAway(_ sender: NSMenuItem) {
+        if let mode = (sender.representedObject as? String).flatMap(AwayMode.init) { AwayMode.current = mode }
     }
 
     @objc func toggleLogin() {
@@ -637,6 +652,7 @@ final class Controller: NSObject {
     var menuBar: MenuBar?
     var island: Island?
     let lid = LidMode()
+    let awayHold = AwayHold()         // Mac sveglio a display spento
     var manualUntil = Date.distantPast
     var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
 
@@ -709,6 +725,7 @@ final class Controller: NSObject {
             self?.menuBar?.update(busy: agents.filter { $0.isActive })
             self?.island?.update(agents)
             self?.lid.update(agents)
+            self?.awayHold.update(agents)
         }
     }
 
@@ -774,7 +791,7 @@ final class Controller: NSObject {
             refresh()
         }
 
-        if idle < cfg.idle { handledThisIdle = false; return }
+        if idle < cfg.idle { handledThisIdle = false; awayHold.stop(tr("sei tornato", "you are back")); return }
         if handledThisIdle { return }
         handledThisIdle = true
 
@@ -782,7 +799,12 @@ final class Controller: NSObject {
         if !holders.isEmpty { log(tr("schermo tenuto acceso da \(holders): non intervengo", "screen kept on by \(holders): leaving it alone")); return }
 
         let agents = reader.read()
-        if agents.contains(where: { $0.isBusy }) {
+        let working = agents.contains(where: { $0.isBusy })
+        if working && AwayMode.current.turnsDisplayOff() {
+            log(tr("inattivo da \(Int(idle))s con agenti al lavoro: spengo il display, il Mac resta sveglio", "idle for \(Int(idle))s with agents working: turning the display off, the Mac stays awake"))
+            awayHold.start()
+            displaySleepNow()
+        } else if working {
             log(tr("inattivo da \(Int(idle))s con agenti al lavoro: schermata nera", "idle for \(Int(idle))s with agents working: black screen"))
             show(agents: agents)
         } else {

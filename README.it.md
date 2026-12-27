@@ -37,6 +37,10 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   segnare il pannello. Basta toccare mouse o tastiera per chiuderla.
 - **Schermo spento** 90 secondi dopo che tutti gli agenti hanno finito, oppure
   subito se ti allontani e non lavora nessuno.
+- **Altri schermi**: senza OLED il nero usa comunque la retroilluminazione, quindi Screen
+  Pill spegne il display e tiene sveglio il Mac finché gli agenti non finiscono (o la
+  batteria scende sotto il 20%). Lo capisce da solo; per scegliere usa **Quando ti
+  allontani** nel menu. Non è ancora stato provato su un Mac senza OLED.
 - **Rispetta i video**: se un'altra app tiene acceso lo schermo per un motivo
   legittimo (un video in riproduzione), non interviene.
 - **Quanto tempo hai**: un conto alla rovescia, tipo pomodoro, stima quanto manca

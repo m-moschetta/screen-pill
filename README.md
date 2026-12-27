@@ -36,6 +36,10 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   does not mark the panel. Touch the mouse or keyboard to close it.
 - **Screen off** 90 seconds after every agent has finished, or right away if you step
   away and nothing is working.
+- **Other displays**: without an OLED, black still uses the backlight, so Screen Pill
+  turns the display off instead and keeps the Mac awake until the agents finish (or the
+  battery drops below 20%). It works this out by itself; to choose, use **When you step
+  away** in the menu. This has not been tried on a Mac without an OLED yet.
 - **Leaves videos alone**: if another app keeps the screen on for a good reason (a
   video playing), it does not step in.
 - **How much time you have**: a pomodoro-style countdown estimates how long until the
