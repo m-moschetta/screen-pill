@@ -132,8 +132,25 @@ final class Logo {
     var isEnabled: Bool { (get("LEBacklightMode") as? NSNumber)?.intValue != 0 }
     /// Vero quando macOS ha finito di spegnere tutto per il coperchio chiuso.
     var systemSawLidClosed: Bool { (get("CBClamshellState") as? NSNumber)?.intValue == 1 }
-    /// Quanto è accesa, da 0 a 1.
-    var level: Double { ((get("LEPWMState") as? [String: Any])?["Factor"] as? NSNumber)?.doubleValue ?? 0 }
+    /// Il LED vero. macOS può credere la mela accesa mentre il LED è spento: è successo
+    /// dopo uno stop interrotto riaprendo il coperchio. nil se non si può sapere.
+    private var ledIsOn: Bool? {
+        let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("bklb-backlight"))
+        guard s != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(s) }
+        return (IORegistryEntryCreateCFProperty(s, "enabled" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue
+    }
+    private var declaredLevel: Double { ((get("LEPWMState") as? [String: Any])?["Factor"] as? NSNumber)?.doubleValue ?? 0 }
+    /// Quanto è accesa davvero, da 0 a 1.
+    var level: Double { ledIsOn == false ? 0 : declaredLevel }
+    /// Dovrebbe essere accesa ma il LED è spento.
+    var isStuck: Bool { isEnabled && declaredLevel > 0.5 && ledIsOn == false }
+    /// Un giro spento-acceso rimette in moto il LED (e la luce della tastiera, che si blocca insieme).
+    func unstick() {
+        set("LEPWMFactorFadeDuration", 0)
+        set("DisplayLogicalState", 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.set("DisplayLogicalState", 2) }
+    }
 
     func lightWithLidClosed(displayAsleep: Bool) {
         if displayAsleep { set("DisplayPowerStateEvent", 2) }   // "schermo sveglio", altrimenti resta spenta
@@ -243,7 +260,9 @@ final class LidMode {
         }
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.isHolding else { return }
+            guard let self else { return }
+            self.checkLogo()
+            guard self.isHolding else { return }
             self.takeAssertions()      // macOS riaccende lo stop alla chiusura dopo ogni risveglio
             self.evaluate()
         }
@@ -403,6 +422,7 @@ final class LidMode {
     private func lidReopened() {
         stopPulse()
         logSummary()
+        checkLogo()
         // Il Mac era sveglio: lo schermo va riacceso.
         var id: IOPMAssertionID = 0
         IOPMAssertionDeclareUserActivity("Screen Pill" as CFString, kIOPMUserActiveLocal, &id)
@@ -455,6 +475,18 @@ final class LidMode {
             IOPMAssertionDeclareUserActivity("Screen Pill" as CFString, kIOPMUserActiveLocal, &id)
             if id != 0 { IOPMAssertionRelease(id) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.relight() }
+        }
+    }
+
+    /// A coperchio aperto, dopo un risveglio: se la mela è rimasta spenta la riaccende.
+    private func checkLogo() {
+        for wait in [3.0, 35.0] {      // uno stop già chiesto può arrivare fino a 30 secondi dopo
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, !self.isWorkingClosed, !self.sys.isClosed(), !self.sys.isDisplayAsleep(),
+                      let logo = self.sys.logo, logo.isStuck else { return }
+                log(tr("mela: rimasta spenta dopo il risveglio, la riaccendo", "logo: stayed off after waking, turning it back on"))
+                logo.unstick()
+            }
         }
     }
 
