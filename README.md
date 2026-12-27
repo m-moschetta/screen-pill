@@ -65,6 +65,8 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   nothing else is working, the Mac sleeps after 10 minutes without an answer.
   Claude Code reports it directly; for Codex and Droid only their questions are seen, not
   Codex's requests to approve a command. Antigravity and Grok Build are not covered.
+- **Beep**: two soft notes play once when an agent starts waiting for you. They follow the
+  Mac's volume, and you can turn them off from the menu (*Beep when an agent needs you*).
 - **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu
   lists the sessions with their current step; click one to open it.
 

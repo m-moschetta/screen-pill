@@ -68,6 +68,8 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   lampi). Se non lavora nessun altro, dopo 10 minuti senza risposta il Mac va in stop.
   Claude Code lo segnala direttamente; per Codex e Droid si vedono solo le domande, non
   i permessi che Codex chiede per i comandi. Antigravity e Grok Build non sono coperti.
+- **Bip**: due note leggere suonano una volta quando un agente comincia ad aspettare te.
+  Seguono il volume del Mac e si disattivano dal menu (*Bip quando un agente aspetta te*).
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
   lavora nessuno. Il menu elenca le sessioni con il passo in corso; clicca una
   sessione per aprirla nell'app Claude.

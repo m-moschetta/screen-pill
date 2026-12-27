@@ -454,6 +454,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         }
         away.submenu = awayMenu
         menu.addItem(away)
+        let beep = NSMenuItem(title: tr("Bip quando un agente aspetta te", "Beep when an agent needs you"), action: #selector(toggleBeep), keyEquivalent: "")
+        beep.target = self
+        beep.state = WaitBeep.isEnabled ? .on : .off
+        menu.addItem(beep)
         if LidMode.isSupported {
             let l = NSMenuItem(title: tr("Continua a coperchio chiuso", "Keep working with the lid closed"), action: #selector(toggleLid), keyEquivalent: "")
             l.target = self
@@ -496,6 +500,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
     @objc func chooseAway(_ sender: NSMenuItem) {
         if let mode = (sender.representedObject as? String).flatMap(AwayMode.init) { AwayMode.current = mode }
+    }
+
+    /// Attivandolo lo fa sentire subito.
+    @objc func toggleBeep() {
+        WaitBeep.isEnabled.toggle()
+        if WaitBeep.isEnabled { WaitBeep.playSound() }
     }
 
     @objc func toggleLogin() {
@@ -652,6 +662,7 @@ final class Controller: NSObject {
     var menuBar: MenuBar?
     var island: Island?
     let lid = LidMode()
+    let beep = WaitBeep()
     let awayHold = AwayHold()         // Mac sveglio a display spento
     var manualUntil = Date.distantPast
     var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
@@ -726,6 +737,7 @@ final class Controller: NSObject {
             self?.island?.update(agents)
             self?.lid.update(agents)
             self?.awayHold.update(agents)
+            self?.beep.update(agents)
         }
     }
 
@@ -770,6 +782,7 @@ final class Controller: NSObject {
                 lastRefresh = now
                 let agents = reader.read()
                 if agents.contains(where: { $0.isBusy }) { lastBusyAt = now }
+                beep.update(agents)
                 menuBar?.update(busy: agents.filter { $0.isActive })
                 let finished = now.timeIntervalSince(lastBusyAt) > 0 && !agents.contains(where: { $0.isBusy })
                 for v in views { v.agents = agents; v.finishedNote = finished; v.needsDisplay = true }
