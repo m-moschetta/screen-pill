@@ -67,8 +67,8 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   decidere come mostrarle insieme.
 - **Continua a coperchio chiuso** (sperimentale, spenta finché non la attivi dal menu): mentre gli
   agenti lavorano puoi chiudere il coperchio. Il Mac resta sveglio con lo schermo nero e
-  si blocca appena lo riapri, e sui MacBook Pro con la mela luminosa la mela pulsa lentamente. Un minuto dopo che l'ultimo
-  agente ha finito, il Mac va in stop e la mela si spegne. Va in stop anche con la
+  si blocca appena lo riapri, e sui MacBook Pro con la mela luminosa la mela pulsa lentamente. Quando nessun
+  agente è attivo la mela si spegne entro una decina di secondi, e un minuto dopo il Mac va in stop. Va in stop anche con la
   batteria sotto il 20%, se scalda troppo o dopo 8 ore. Non serve la password di amministratore.
 - **Un agente aspetta te**: quando un agente si ferma per chiederti qualcosa diventa
   arancione nella barra dei menu, nell'isola e nella schermata nera. A coperchio chiuso

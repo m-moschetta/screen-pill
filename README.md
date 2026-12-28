@@ -65,7 +65,7 @@ If you would rather build from source, use `./install.sh` instead of the downloa
 - **Keep working with the lid closed** (experimental, off until you turn it on in the menu): while
   agents work you can close the lid. The Mac stays awake with a black screen and locks
   as you open it again, and on MacBook Pros with an illuminated Apple logo the logo
-  slowly pulses. A minute after the last agent finishes, the Mac goes to sleep and the logo goes dark. It also sleeps on battery below
+  slowly pulses. When no agent is active the logo goes dark within about 10 seconds, and the Mac goes to sleep a minute later. It also sleeps on battery below
   20%, if it gets too hot, or after 8 hours. No administrator password needed.
 - **An agent needs you**: when an agent stops to ask you something, it turns orange in
   the menu bar, the island and the black screen. With the lid closed, the logo blinks

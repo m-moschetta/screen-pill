@@ -714,7 +714,7 @@ final class Controller: NSObject {
         menuBar?.lid = lid
         menuBar?.onToggleLid = { [weak self] in self?.toggleLid() }
         if LidMode.isSupported {
-            lid.onLidClosed = { [weak self] in self?.hide() }
+            lid.onLidClosed = { [weak self] in self?.hide(); self?.refresh() }
             lid.start()
         }
         refresh()

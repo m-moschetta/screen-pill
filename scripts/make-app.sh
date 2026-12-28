@@ -3,7 +3,7 @@
 # Firma: con SIGN_IDENTITY="Developer ID Application: …" se ce l'hai, altrimenti firma locale (ad-hoc).
 set -e
 ROOT="${0:A:h:h}"
-VERSION="${VERSION:-1.10.1}"
+VERSION="${VERSION:-1.10.2}"
 APP="$ROOT/dist/Screen Pill.app"
 BUILD="$ROOT/dist/build"
 
