@@ -28,8 +28,11 @@ enum AwayMode: String, CaseIterable {
         return Logo() != nil
     }()
 
+    /// L'OLED conta solo se è acceso: a coperchio chiuso, con un monitor, resta solo il monitor.
+    static var isOLEDInUse: Bool { hasOLED && NSScreen.screens.contains(where: isBuiltin) }
+
     /// Vero se bisogna spegnere il display invece di mostrare il nero.
-    func turnsDisplayOff(oled: Bool = AwayMode.hasOLED) -> Bool { self == .off || (self == .automatic && !oled) }
+    func turnsDisplayOff(oled: Bool = AwayMode.isOLEDInUse) -> Bool { self == .off || (self == .automatic && !oled) }
 
     var title: String {
         switch self {

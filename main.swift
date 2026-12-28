@@ -452,6 +452,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
             i.state = mode == AwayMode.current ? .on : .off
             awayMenu.addItem(i)
         }
+        if NSScreen.screens.contains(where: { !isBuiltin($0) }) {
+            awayMenu.addItem(.separator())
+            let i = NSMenuItem(title: tr("Abbassa i monitor esterni durante il nero", "Dim external monitors while the screen is black"), action: #selector(toggleDim), keyEquivalent: "")
+            i.target = self
+            i.state = MonitorDimmer.isEnabled ? .on : .off
+            awayMenu.addItem(i)
+        }
         away.submenu = awayMenu
         menu.addItem(away)
         let beep = NSMenuItem(title: tr("Bip quando un agente aspetta te", "Beep when an agent needs you"), action: #selector(toggleBeep), keyEquivalent: "")
@@ -501,6 +508,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     @objc func chooseAway(_ sender: NSMenuItem) {
         if let mode = (sender.representedObject as? String).flatMap(AwayMode.init) { AwayMode.current = mode }
     }
+
+    @objc func toggleDim() { MonitorDimmer.isEnabled.toggle() }
 
     /// Attivandolo lo fa sentire subito.
     @objc func toggleBeep() {
@@ -649,8 +658,9 @@ final class StatusView: NSView {
 final class Controller: NSObject {
     let cfg: Config
     let reader = AgentReader()
-    var windows: [NSWindow] = []
-    var views: [StatusView] = []
+    var windows: [CGDirectDisplayID: NSWindow] = [:]
+    var views: [StatusView] { windows.values.compactMap { $0.contentView as? StatusView } }
+    let dimmer = MonitorDimmer()      // monitor esterni a luminosità zero durante il nero
     var shownAt: Date?
     var lastBusyAt = Date()
     var lastRefresh = Date.distantPast
@@ -675,6 +685,7 @@ final class Controller: NSObject {
         menuBar?.onShowNow = { [weak self] in
             guard let self else { return }
             self.manualUntil = Date().addingTimeInterval(3)
+            log(tr("schermata nera aperta dal menu", "black screen opened from the menu"))
             self.show(agents: self.reader.read())
         }
         menuBar?.onToggleIsland = { [weak self] in
@@ -693,6 +704,7 @@ final class Controller: NSObject {
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             NSCursor.unhide()
+            self?.dimmer.restoreAndWait()
             self?.lid.shutdown()
             self?.island?.shutdown()
         }
@@ -700,14 +712,18 @@ final class Controller: NSObject {
             let w = self?.menuBar?.item.button?.window
             log(tr("icona nella barra dei menu", "menu bar icon") + ": \(w.map { "\(Int($0.frame.origin.x)),\(Int($0.frame.origin.y)) \(Int($0.frame.width))x\(Int($0.frame.height)) visibile=\($0.isVisible) schermo=\($0.occlusionState.contains(.visible))" } ?? "assente")")
         }
+        dimmer.restore()      // rimasto abbassato se l'app si era interrotta
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.shownAt == nil else { return }
+            self.dimmer.restore()
+        }
         if cfg.preview { show(agents: reader.read()) }
         schedule(interval: cfg.preview ? 0.5 : 5)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.island?.rebuild()
-            guard self.shownAt != nil else { return }
-            let a = self.views.first?.agents ?? []
-            self.hide(); self.show(agents: a)
+            if self.shownAt != nil { self.coverScreens(self.views.first?.agents ?? []) }
+            else { self.dimmer.restore() }      // un monitor staccato durante il nero è tornato
         }
     }
 
@@ -830,26 +846,9 @@ final class Controller: NSObject {
         guard shownAt == nil else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
         lastBusyAt = Date(); lastRefresh = Date(); lastDrift = Date()
-        let anchor = CGPoint(x: .random(in: 0...1), y: .random(in: 0...1))
-        for (i, screen) in NSScreen.screens.enumerated() {
-            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
-            w.level = .screenSaver
-            w.backgroundColor = .black
-            w.isOpaque = true
-            w.hasShadow = false
-            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            w.isReleasedWhenClosed = false
-            let v = StatusView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            v.agents = agents
-            v.anchor = anchor
-            v.showText = (i == 0)          // testo solo sullo schermo principale
-            w.contentView = v
-            w.setFrame(screen.frame, display: true)
-            w.orderFrontRegardless()
-            windows.append(w); views.append(v)
-        }
+        coverScreens(agents)
         NSApp.activate(ignoringOtherApps: true)
-        windows.first?.makeKey()
+        windows.first?.value.makeKey()
         NSCursor.hide()
         // Teniamo acceso lo schermo noi, finché la schermata è visibile.
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
@@ -860,10 +859,46 @@ final class Controller: NSObject {
         schedule(interval: 0.5)
     }
 
+    /// Un nero per ogni schermo. Se gli schermi cambiano si aggiungono, tolgono o ridimensionano
+    /// solo quelli cambiati, senza chiudere e riaprire tutto.
+    func coverScreens(_ agents: [Agent]) {
+        let screens = NSScreen.screens
+        // Lo stato va sull'OLED del Mac, dove il nero è spento davvero; se non c'è, dove sta la barra dei menu.
+        let forText = (AwayMode.hasOLED ? screens.first(where: isBuiltin) : nil) ?? screens.first
+        let ids = Set(screens.map(displayID))
+        for (id, w) in windows where !ids.contains(id) { w.orderOut(nil); windows[id] = nil }
+        for screen in screens {
+            let id = displayID(screen)
+            if let w = windows[id], let v = w.contentView as? StatusView {
+                if w.frame != screen.frame { w.setFrame(screen.frame, display: true) }
+                if v.showText != (screen == forText) { v.showText = screen == forText; v.needsDisplay = true }
+                continue
+            }
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = .screenSaver
+            w.backgroundColor = .black
+            w.isOpaque = true
+            w.hasShadow = false
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            w.isReleasedWhenClosed = false
+            let v = StatusView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            v.agents = agents
+            v.anchor = CGPoint(x: .random(in: 0...1), y: .random(in: 0...1))
+            v.showText = screen == forText
+            w.contentView = v
+            w.setFrame(screen.frame, display: true)
+            w.orderFrontRegardless()
+            windows[id] = w
+        }
+        // I monitor servono solo se lo stato è lì; altrimenti si abbassano.
+        if let t = forText, isBuiltin(t) { if screens.count > 1 { dimmer.dim() } } else { dimmer.restore() }
+    }
+
     func hide() {
         guard shownAt != nil else { return }
-        for w in windows { w.orderOut(nil) }
-        windows.removeAll(); views.removeAll()
+        dimmer.restore()
+        for w in windows.values { w.orderOut(nil) }
+        windows.removeAll()
         NSCursor.unhide()
         if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }
         shownAt = nil
@@ -876,6 +911,7 @@ final class Controller: NSObject {
 
     func turnDisplayOff() {
         hide()
+        dimmer.restoreAndWait()      // a display spento il monitor non risponde più
         handledThisIdle = true
         displaySleepNow()
     }

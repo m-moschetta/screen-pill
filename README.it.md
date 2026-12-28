@@ -68,6 +68,10 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   lampi). Se non lavora nessun altro, dopo 10 minuti senza risposta il Mac va in stop.
   Claude Code lo segnala direttamente; per Codex e Droid si vedono solo le domande, non
   i permessi che Codex chiede per i comandi. Antigravity e Grok Build non sono coperti.
+- **Monitor esterni**: lo stato resta sullo schermo OLED del Mac. Gli altri monitor diventano
+  neri e, se accettano i comandi standard DDC/CI (solo Apple Silicon), scendono a luminosità
+  zero finché non torni. Si disattiva da *Quando ti allontani*. A coperchio chiuso, con acceso
+  solo il monitor, *Automatico* spegne invece il display.
 - **Bip**: due note leggere suonano una volta quando un agente comincia ad aspettare te.
   Seguono il volume del Mac e si disattivano dal menu (*Bip quando un agente aspetta te*).
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
