@@ -72,6 +72,7 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   blinks here too, while you work on the monitor. The Mac isn't locked and macOS handles sleep.
   The logo goes dark whenever the monitor sleeps, so when you step away *Automatic* shows black
   on a dimmed monitor; if it can't be dimmed, the display turns off and the logo with it.
+  New in 1.9: the blinking is confirmed with the lid open, not yet with it closed.
 - **Beep**: two soft notes play once when an agent starts waiting for you. They follow the
   Mac's volume, and you can turn them off from the menu (*Beep when an agent needs you*).
 - **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu

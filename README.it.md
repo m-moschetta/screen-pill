@@ -75,6 +75,7 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   lampeggia anche qui, mentre lavori sul monitor. Il Mac non si blocca e lo stop lo decide macOS.
   La mela si spegne quando il monitor va a riposo, quindi se ti allontani *Automatico* mostra il
   nero sul monitor abbassato; se non si può abbassare, spegne il display e con lui la mela.
+  Novità della 1.9: i lampi sono confermati a coperchio aperto, non ancora da chiuso.
 - **Bip**: due note leggere suonano una volta quando un agente comincia ad aspettare te.
   Seguono il volume del Mac e si disattivano dal menu (*Bip quando un agente aspetta te*).
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
