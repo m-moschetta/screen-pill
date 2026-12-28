@@ -67,8 +67,11 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   Codex's requests to approve a command. Antigravity and Grok Build are not covered.
 - **External monitors**: the status stays on the Mac's own OLED screen. The other monitors go
   black and, if they accept standard DDC/CI commands (Apple silicon only), drop to zero
-  brightness until you come back. Turn it off under *When you step away*. With the lid closed
-  and only the monitor on, *Automatic* turns the display off instead.
+  brightness until you come back. Turn it off under *When you step away*.
+- **Lid closed with a monitor**: with *Keep working with the lid closed* on, the logo pulses and
+  blinks here too, while you work on the monitor. The Mac isn't locked and macOS handles sleep.
+  The logo goes dark whenever the monitor sleeps, so when you step away *Automatic* shows black
+  on a dimmed monitor; if it can't be dimmed, the display turns off and the logo with it.
 - **Beep**: two soft notes play once when an agent starts waiting for you. They follow the
   Mac's volume, and you can turn them off from the menu (*Beep when an agent needs you*).
 - **Menu bar icon**: `● 2` when two agents are working, `○` when none are. The menu

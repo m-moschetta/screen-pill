@@ -446,7 +446,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let away = NSMenuItem(title: tr("Quando ti allontani", "When you step away"), action: nil, keyEquivalent: "")
         let awayMenu = NSMenu(); awayMenu.autoenablesItems = false
         for mode in AwayMode.allCases {
-            let i = NSMenuItem(title: mode.title, action: #selector(chooseAway(_:)), keyEquivalent: "")
+            let desk = mode == .automatic && lid?.isPulsingAtDesk == true
+            let i = NSMenuItem(title: desk ? tr("Automatico: qui nero, per tenere accesa la mela", "Automatic: black here, to keep the logo lit") : mode.title, action: #selector(chooseAway(_:)), keyEquivalent: "")
             i.target = self
             i.representedObject = mode.rawValue
             i.state = mode == AwayMode.current ? .on : .off
@@ -797,10 +798,11 @@ final class Controller: NSObject {
             if now.timeIntervalSince(lastRefresh) >= 10 {
                 lastRefresh = now
                 let agents = reader.read()
-                if agents.contains(where: { $0.isBusy }) { lastBusyAt = now }
+                let showing = worthShowing(agents)
+                if showing { lastBusyAt = now }
                 beep.update(agents)
                 menuBar?.update(busy: agents.filter { $0.isActive })
-                let finished = now.timeIntervalSince(lastBusyAt) > 0 && !agents.contains(where: { $0.isBusy })
+                let finished = now.timeIntervalSince(lastBusyAt) > 0 && !showing
                 for v in views { v.agents = agents; v.finishedNote = finished; v.needsDisplay = true }
                 if finished && now.timeIntervalSince(lastBusyAt) >= cfg.offAfter {
                     log(tr("agenti fermi da \(Int(cfg.offAfter))s: spengo lo schermo", "agents idle for \(Int(cfg.offAfter))s: turning the screen off"))
@@ -828,8 +830,10 @@ final class Controller: NSObject {
         if !holders.isEmpty { log(tr("schermo tenuto acceso da \(holders): non intervengo", "screen kept on by \(holders): leaving it alone")); return }
 
         let agents = reader.read()
-        let working = agents.contains(where: { $0.isBusy })
-        if working && AwayMode.current.turnsDisplayOff() {
+        let working = worthShowing(agents)
+        // Spegnendo il monitor si spegnerebbe anche la mela: se si può abbassare, meglio il nero.
+        let keepLogo = AwayMode.current == .automatic && lid.isPulsingAtDesk && dimmer.canDim()
+        if working && AwayMode.current.turnsDisplayOff() && !keepLogo {
             log(tr("inattivo da \(Int(idle))s con agenti al lavoro: spengo il display, il Mac resta sveglio", "idle for \(Int(idle))s with agents working: turning the display off, the Mac stays awake"))
             awayHold.start()
             displaySleepNow()
@@ -859,9 +863,16 @@ final class Controller: NSObject {
         schedule(interval: 0.5)
     }
 
+    /// Vale la pena tenere acceso lo schermo per loro? A coperchio chiuso con il monitor anche per
+    /// chi aspetta te: spegnendolo si spegnerebbe la mela che lampeggia.
+    func worthShowing(_ agents: [Agent]) -> Bool {
+        agents.contains { $0.isBusy || (lid.isPulsingAtDesk && $0.isWaiting && Date().timeIntervalSince($0.waitingSince) < LidMode.waitingLimit) }
+    }
+
     /// Un nero per ogni schermo. Se gli schermi cambiano si aggiungono, tolgono o ridimensionano
     /// solo quelli cambiati, senza chiudere e riaprire tutto.
     func coverScreens(_ agents: [Agent]) {
+        lid.evaluate()
         let screens = NSScreen.screens
         // Lo stato va sull'OLED del Mac, dove il nero è spento davvero; se non c'è, dove sta la barra dei menu.
         let forText = (AwayMode.hasOLED ? screens.first(where: isBuiltin) : nil) ?? screens.first
@@ -890,8 +901,9 @@ final class Controller: NSObject {
             w.orderFrontRegardless()
             windows[id] = w
         }
-        // I monitor servono solo se lo stato è lì; altrimenti si abbassano.
-        if let t = forText, isBuiltin(t) { if screens.count > 1 { dimmer.dim() } } else { dimmer.restore() }
+        // I monitor servono solo se lo stato è lì; altrimenti si abbassano. A coperchio chiuso si
+        // abbassa anche quello con lo stato: resta acceso solo per far pulsare la mela.
+        if lid.isPulsingAtDesk || (forText.map(isBuiltin) == true && screens.count > 1) { dimmer.dim() } else { dimmer.restore() }
     }
 
     func hide() {

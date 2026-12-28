@@ -106,9 +106,21 @@ enum Lid {
 
 // MARK: - Mela
 
+/// Quello che la modalità usa della mela (nelle prove ce n'è una finta).
+protocol LogoControl: AnyObject {
+    var isEnabled: Bool { get }
+    var systemSawLidClosed: Bool { get }
+    var level: Double { get }
+    var isStuck: Bool { get }
+    func unstick()
+    func lightWithLidClosed()
+    func fade(lit: Bool, over seconds: Double)
+    func restore(lidClosed: Bool)
+}
+
 /// La mela luminosa. macOS la spegne a coperchio chiuso: le si dice che è aperto, e subito
 /// dopo si ridice alla tastiera e agli schermi che è chiuso, così si accende solo lei.
-final class Logo {
+final class Logo: LogoControl {
     private typealias Get = @convention(c) (AnyObject, Selector, NSString) -> Unmanaged<AnyObject>?
     private typealias Set = @convention(c) (AnyObject, Selector, AnyObject, NSString) -> Bool
     private typealias SetOne = @convention(c) (AnyObject, Selector, AnyObject, NSString, UInt64) -> Bool
@@ -267,7 +279,7 @@ struct LidSystem {
     var watts: () -> Double? = Lid.watts
     var isLocked: () -> Bool = Lid.isLocked
     var cover: (Bool) -> Void = { $0 ? LidCover.show() : LidCover.hide() }
-    var logo: Logo? = Logo()
+    var logo: LogoControl? = Logo()
     var now: () -> Date = Date.init
     var startGuard: () -> Void = {
         guard let exe = Bundle.main.executableURL else { return }
@@ -299,6 +311,10 @@ final class LidMode {
     private(set) var isHolding = false
     /// Coperchio chiuso e agenti al lavoro, senza monitor esterni.
     private(set) var isWorkingClosed = false
+    /// Coperchio chiuso con un monitor esterno acceso e agenti al lavoro. Qui la modalità fa solo
+    /// pulsare la mela: niente blocco, niente nero, e lo stop resta a macOS.
+    private(set) var isPulsingAtDesk = false
+    private var pulses: Bool { isWorkingClosed || isPulsingAtDesk }
     private var isClosed = false
     /// Finito o fermato a coperchio chiuso: non si riparte finché non lo riapri.
     private var stopped = false
@@ -353,9 +369,17 @@ final class LidMode {
             guard let self, self.isWorkingClosed, self.pulseTimer != nil else { return }
             log(tr("mela: macOS ha spento lo schermo e quindi anche lei", "logo: macOS turned the display off, and the logo with it"))
         }
+        // Con il monitor la mela si spegne e si riaccende insieme a lui.
+        for n in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isClosed else { return }
+                self.evaluate()
+            }
+        }
     }
 
     func shutdown() {
+        isPulsingAtDesk = false
         stopPulse()      // anche se stava provando un lampeggio
         if isHolding || owesSleep { release(tr("l'app si chiude", "the app is quitting")) }
     }
@@ -424,11 +448,27 @@ final class LidMode {
         // Chiuso senza niente da fare: il Mac sta andando in stop, non lo si risveglia.
         if closed && !external && !isHolding { stopped = true }
 
+        let desk = enabled() && closed && external && trouble == nil && now.timeIntervalSince(lastActive) < Self.grace
+            && sys.logo?.isEnabled == true && !sys.isDisplayAsleep()
+        if isPulsingAtDesk && !desk {
+            isPulsingAtDesk = false
+            stopPulse()
+            log(tr("mela: fine del segnale con il monitor", "logo: signal with the monitor ended"))
+        }
         let working = isHolding && closed && !external
         if working != isWorkingClosed {
             isWorkingClosed = working
             if working { lidClosedWhileWorking() } else { lidReopened() }
         }
+        if desk && !isPulsingAtDesk {
+            isPulsingAtDesk = true
+            closedAt = now
+            // Se l'app muore, la guardia ridà la mela a macOS.
+            if !guardStarted { sys.startGuard(); guardStarted = true }
+            log(tr("mela: coperchio chiuso con un monitor, segnala gli agenti", "logo: lid closed with a monitor, showing the agents"))
+            startPulse()
+        }
+        if isPulsingAtDesk { updatePulse() }
         if isWorkingClosed {
             updatePulse()
             if let w = sys.watts() { wattSamples.append(w) }
@@ -438,7 +478,8 @@ final class LidMode {
     /// Una riga per il menu.
     var statusText: String {
         if !Self.isEnabled { return tr("La mela pulsa, poi il Mac va in stop", "The logo pulses, then the Mac sleeps") }
-        if sys.hasExternalDisplay() { return tr("Con un monitor esterno decide macOS", "macOS decides with an external display") }
+        if sys.hasExternalDisplay() { return hasLogo ? tr("Con un monitor la mela pulsa, lo stop lo decide macOS", "With a monitor the logo pulses, macOS handles sleep")
+                                                      : tr("Con un monitor esterno decide macOS", "macOS decides with an external display") }
         if let p = problem() { return tr("In pausa: \(p)", "Paused: \(p)") }
         return isHolding ? tr("Attiva: puoi chiudere il coperchio", "On: you can close the lid")
                          : tr("In attesa di un agente al lavoro", "Waiting for an agent to work")
@@ -557,7 +598,7 @@ final class LidMode {
     private func startPulse() {
         guard let logo = sys.logo, logo.isEnabled else { return }
         func whenReady(_ tries: Int) {
-            guard isWorkingClosed else { return }
+            guard pulses else { return }
             // Se si scrive prima che macOS abbia gestito la chiusura, poi la rispegne lui.
             if !logo.systemSawLidClosed && tries < 20 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { whenReady(tries + 1) }
@@ -568,8 +609,8 @@ final class LidMode {
         whenReady(0)
     }
 
-    private func relight() {
-        guard isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
+    private func relight(_ tries: Int = 0) {
+        guard pulses, let logo = sys.logo, logo.isEnabled else { return }
         logo.lightWithLidClosed()
         playWhatFits()
         // Nel registro, se il LED si accende davvero: subito e dopo un paio di minuti.
@@ -577,7 +618,9 @@ final class LidMode {
             var top = 0.0
             for i in 1...16 { DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(i) * 0.5) { top = max(top, logo.level) } }
             DispatchQueue.main.asyncAfter(deadline: .now() + start + 8.3) { [weak self] in
-                guard let self, self.isWorkingClosed else { return }
+                guard let self, self.pulses else { return }
+                // Collegando o cambiando schermi macOS può rispegnerla: si riprova.
+                if self.isPulsingAtDesk && start == 0 && top < 0.05 && tries < 3 { self.relight(tries + 1); return }
                 let sec = Int(self.sys.now().timeIntervalSince(self.closedAt))
                 log(tr("mela: livello massimo \(String(format: "%.2f", top)) dopo \(sec) s", "logo: top level \(String(format: "%.2f", top)) after \(sec) s"))
             }
@@ -588,7 +631,7 @@ final class LidMode {
     private func checkLogo() {
         for wait in [3.0, 35.0] {      // uno stop già chiesto può arrivare fino a 30 secondi dopo
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                guard let self, !self.isWorkingClosed, !self.sys.isClosed(), !self.sys.isDisplayAsleep(),
+                guard let self, !self.pulses, !self.sys.isClosed(), !self.sys.isDisplayAsleep(),
                       let logo = self.sys.logo, logo.isStuck else { return }
                 log(tr("mela: rimasta spenta dopo il risveglio, la riaccendo", "logo: stayed off after waking, turning it back on"))
                 logo.unstick()
@@ -631,14 +674,14 @@ final class LidMode {
 
     /// Fa vedere un lampeggio per qualche secondo, a coperchio aperto.
     func preview(_ p: BlinkPattern) {
-        guard !isWorkingClosed, let logo = sys.logo, logo.isEnabled else { return }
+        guard !pulses, let logo = sys.logo, logo.isEnabled else { return }
         let cycle = p.steps.reduce(0) { $0 + $1.seconds }
         let times = Int((6 / cycle).rounded(.up))
         play([.init(lit: false, seconds: 0.8, fade: 0.2)] + (0..<times).flatMap { _ in p.steps })
         let id = playID
         let total = 0.8 + Double(times) * cycle
         DispatchQueue.main.asyncAfter(deadline: .now() + total - 0.05) { [weak self] in
-            guard let self, self.playID == id, !self.isWorkingClosed else { return }
+            guard let self, self.playID == id, !self.pulses else { return }
             self.stopPulse()
         }
     }

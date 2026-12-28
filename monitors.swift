@@ -37,17 +37,20 @@ final class DDCMonitor: DimmableMonitor {
     static func connected() -> [DimmableMonitor] {
         guard let api else { return [] }
         var it: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &it) == KERN_SUCCESS else { return [] }
+        guard IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &it) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(it) }
         var out: [DDCMonitor] = []
+        // Il codice del monitor sta sull'uscita video, che nel registro viene prima del suo canale di comando.
+        var edid: String?
         while case let s = IOIteratorNext(it), s != 0 {
             defer { IOObjectRelease(s) }
-            guard IORegistryEntryCreateCFProperty(s, "Location" as CFString, nil, 0)?.takeRetainedValue() as? String == "External",
+            func text(_ k: String) -> String? { IORegistryEntryCreateCFProperty(s, k as CFString, nil, 0)?.takeRetainedValue() as? String }
+            if IOObjectConformsTo(s, "IOMobileFramebuffer") != 0 { edid = text("EDID UUID"); continue }
+            guard IOObjectConformsTo(s, "DCPAVServiceProxy") != 0, text("Location") == "External",
                   let av = api.create(nil, s)?.takeRetainedValue() else { continue }
-            let edid = IORegistryEntrySearchCFProperty(s, kIOServicePlane, "EDID UUID" as CFString, nil,
-                                                       IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String ?? "monitor"
+            let name = edid ?? "monitor"
             // Due monitor uguali hanno lo stesso codice: li distingue l'ordine.
-            out.append(DDCMonitor(id: "\(edid)#\(out.filter { $0.id.hasPrefix(edid + "#") }.count)", service: av))
+            out.append(DDCMonitor(id: "\(name)#\(out.filter { $0.id.hasPrefix(name + "#") }.count)", service: av))
         }
         return out
     }
@@ -113,6 +116,9 @@ final class MonitorDimmer {
             }
         }
     }
+
+    /// C'è un monitor che risponde ai comandi?
+    func canDim() -> Bool { Self.isEnabled && queue.sync { find().contains { $0.brightness() != nil } } }
 
     /// Un monitor staccato o spento resta in lista: si riprova quando torna.
     func restore() { queue.async { [self] in restoreNow() } }

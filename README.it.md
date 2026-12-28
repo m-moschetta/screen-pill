@@ -70,8 +70,11 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   i permessi che Codex chiede per i comandi. Antigravity e Grok Build non sono coperti.
 - **Monitor esterni**: lo stato resta sullo schermo OLED del Mac. Gli altri monitor diventano
   neri e, se accettano i comandi standard DDC/CI (solo Apple Silicon), scendono a luminosità
-  zero finché non torni. Si disattiva da *Quando ti allontani*. A coperchio chiuso, con acceso
-  solo il monitor, *Automatico* spegne invece il display.
+  zero finché non torni. Si disattiva da *Quando ti allontani*.
+- **Coperchio chiuso con un monitor**: con *Continua a coperchio chiuso* attivo la mela pulsa e
+  lampeggia anche qui, mentre lavori sul monitor. Il Mac non si blocca e lo stop lo decide macOS.
+  La mela si spegne quando il monitor va a riposo, quindi se ti allontani *Automatico* mostra il
+  nero sul monitor abbassato; se non si può abbassare, spegne il display e con lui la mela.
 - **Bip**: due note leggere suonano una volta quando un agente comincia ad aspettare te.
   Seguono il volume del Mac e si disattivano dal menu (*Bip quando un agente aspetta te*).
 - **Icona nella barra dei menu**: `● 2` quando due agenti lavorano, `○` quando non
