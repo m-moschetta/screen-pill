@@ -96,6 +96,10 @@ Un agente di Codex o Droid che non scrive niente da 15 minuti viene considerato 
 Grok Build dice quanti turni sono in corso ma non quali: risultano al lavoro le sessioni con
 l'attività più recente. Le attività della sua bacheca contano solo mentre l'app è aperta.
 
+Claude Code e Grok Build contano anche mentre aspettano un comando in background, come una
+build o un rendering: Claude per un'ora al massimo, Grok finché il comando scrive (fino a 20
+minuti di silenzio se la lista dei passi non è finita, altrimenti 5).
+
 ## Installazione
 
 L'app gira da macOS 14.4 in poi. Per compilarla serve Xcode 27.3 o successivo,

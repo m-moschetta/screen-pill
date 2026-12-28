@@ -93,6 +93,10 @@ Grok Build says how many turns are
 running but not which ones, so the most recently active sessions are shown as working.
 Tasks on its board only count while the app is open.
 
+Claude Code and Grok Build also count while they wait for a background command, such as a
+build or a render: Claude for up to an hour, Grok while the command keeps writing (up to
+20 minutes of silence if its to-do list is unfinished, 5 otherwise).
+
 ## Build and install
 
 The app runs on macOS 14.4 or later. Building it takes Xcode 27.3 or later, because

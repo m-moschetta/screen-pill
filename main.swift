@@ -179,6 +179,11 @@ final class AgentReader {
                           project: (cwd as NSString).lastPathComponent,
                           plan: nil)
             a.hostSessionId = o["hostSessionId"] as? String
+            if status == "idle", let since = Background.claudeSince(pid_t(pid)) {
+                a.status = "busy"
+                a.since = since
+                a.note = tr("comando in background", "background command")
+            }
             if withPlans, let url = transcript(sessionId: sessionId, cwd: cwd) { a.plan = plan(at: url) }
             agents.append(a)
         }

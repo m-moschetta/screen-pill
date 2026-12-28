@@ -346,20 +346,32 @@ final class OtherAgentsReader {
             .filter { $0["isArchived"] as? Bool != true }
             .compactMap { m in ms(m["updatedAtMs"]).map { (m, $0) } }
             .sorted { $0.1 > $1.1 }
-        var agents: [Agent] = [], working: Set<String> = []
+        var agents: [Agent] = [], working: Set<String> = [], seen: Set<String> = []
         for (i, (m, updated)) in metas.enumerated() {
-            let busy = i < turns
-            guard busy || Date().timeIntervalSince(updated) < recentWindow, let id = m["sessionId"] as? String else { continue }
+            var busy = i < turns
+            let id = m["sessionId"] as? String ?? ""
+            var plan = grokPlan(id, in: root), note: String?
+            // Un terminale appartiene al progetto, non alla sessione: vale per la più recente.
+            if let file = grokTranscript(id, in: root) {
+                let project = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                let unfinished = plan.map { $0.completed < $0.total } ?? false
+                if seen.insert(project.path).inserted, !busy,
+                   let title = Background.grokTitle(in: project, quiet: unfinished ? 20 * 60 : 5 * 60) {
+                    busy = true
+                    note = "in background" + (title.isEmpty ? "" : ": " + shortTitle(title, max: 50))
+                }
+            }
+            guard busy || Date().timeIntervalSince(updated) < recentWindow, !id.isEmpty else { continue }
             if busy { working.insert(id); if grokSince[id] == nil { grokSince[id] = Date() } }
             let folder = (m["workspacePaths"] as? [String])?.first.map { ($0 as NSString).lastPathComponent } ?? ""
             let title = m["title"] as? String ?? ""
-            var plan = grokPlan(id, in: root)
             if busy, let p = plan, p.completed == p.total { plan = nil }      // la lista di una richiesta già finita
             var a = Agent(name: shortTitle(title.isEmpty ? tr("Sessione Grok Build", "Grok Build session") : title),
                           status: busy ? "busy" : "idle", since: busy ? grokSince[id]! : updated, project: folder, plan: plan)
             a.source = "Grok Build"
             a.appBundle = Self.grokBundle
-            a.keepAwake = busy && Date().timeIntervalSince(updated) < 3600    // come Codex: un'ora di silenzio al massimo
+            a.note = note
+            a.keepAwake = busy && (note != nil || Date().timeIntervalSince(updated) < 3600)    // come Codex: un'ora di silenzio al massimo
             agents.append(a)
         }
         grokSince = grokSince.filter { working.contains($0.key) }
@@ -368,12 +380,16 @@ final class OtherAgentsReader {
 
     private var grokPlans: [String: (key: String, plan: PlanSummary?)] = [:]
 
+    private func grokTranscript(_ id: String, in root: URL) -> URL? {
+        let projects = root.appendingPathComponent("projects")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? [])
+            .map { projects.appendingPathComponent("\($0)/agent-transcripts/\(id)/\(id).jsonl") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     /// L'ultima lista di passi (TodoWrite) nella trascrizione. Le voci possono arrivare una alla volta.
     private func grokPlan(_ id: String, in root: URL) -> PlanSummary? {
-        let projects = root.appendingPathComponent("projects")
-        guard let file = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? [])
-            .map({ projects.appendingPathComponent("\($0)/agent-transcripts/\(id)/\(id).jsonl") })
-            .first(where: { FileManager.default.fileExists(atPath: $0.path) }), let st = stamp(file) else { return nil }
+        guard let file = grokTranscript(id, in: root), let st = stamp(file) else { return nil }
         let key = "\(st.size)-\(st.mtime.timeIntervalSince1970)"
         if let c = grokPlans[id], c.key == key { return c.plan }
         var order: [String] = [], items: [String: (String, String)] = [:]
