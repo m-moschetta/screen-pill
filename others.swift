@@ -4,7 +4,8 @@
 //   Codex        ~/.codex/sessions/AAAA/MM/GG/rollout-*.jsonl (+ session_index.jsonl per i titoli)
 //   Droid        ~/.factory/sessions/<cartella>/<id>.jsonl
 //   Antigravity  ~/.gemini/antigravity/conversation_summaries.db (+ brain/<id>/task.md)
-//   Grok Build   ~/.grok/build-desktop/tracked-tasks.json (la bacheca delle attività)
+//   Grok Build   ~/.grok/agent-host-daemon (le sessioni sul Mac) e
+//                ~/.grok/build-desktop/tracked-tasks.json (la bacheca delle attività)
 // Se un aggiornamento di queste app cambia formato, l'agente semplicemente sparisce
 // dalla schermata: niente si rompe.
 
@@ -76,7 +77,7 @@ final class OtherAgentsReader {
     private var codexTitles: [String: String] = [:]
     private var codexIndexKey = ""
 
-    func read() -> [Agent] { codex() + droid() + antigravity() + grokBuild() }
+    func read() -> [Agent] { codex() + droid() + antigravity() + grok() }
 
     private func cached(_ url: URL, _ build: (Date) -> Agent?) -> Agent? {
         guard let st = stamp(url), Date().timeIntervalSince(st.mtime) < recentWindow else { return nil }
@@ -317,6 +318,87 @@ final class OtherAgentsReader {
 
     // MARK: Grok Build
 
+    private static let grokBundle = "com.todesktop.230313mzl4w4u92"
+    /// Da quando vediamo lavorare ogni sessione: Grok non scrive quando comincia un turno.
+    private var grokSince: [String: Date] = [:]
+
+    /// Sessioni e bacheca possono parlare della stessa attività: vince la sessione.
+    private func grok() -> [Agent] {
+        let sessions = grokSessions(), titles = Set(sessions.map(\.name))
+        return sessions + grokBuild().filter { !titles.contains($0.name) }
+    }
+
+    /// Le sessioni che girano sul Mac. Il processo degli agenti scrive ogni pochi secondi quanti
+    /// turni ha in corso, ma non quali: sono le sessioni con l'attività più recente.
+    private func grokSessions() -> [Agent] {
+        func json(_ u: URL) -> [String: Any]? {
+            (try? Data(contentsOf: u)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        func ms(_ v: Any?) -> Date? { (v as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) } }
+        let root = home.appendingPathComponent(".grok/agent-host-daemon"), fm = FileManager.default
+        var turns = 0
+        // Se il processo muore il file resta: vale solo se è fresco.
+        if let h = json(root.appendingPathComponent("lifecycle/heartbeat.json")), let at = ms(h["wallMs"]),
+           Date().timeIntervalSince(at) < 60 { turns = (h["activeTurns"] as? NSNumber)?.intValue ?? 0 }
+        let dir = root.appendingPathComponent("sessions")
+        let metas = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .compactMap { json(dir.appendingPathComponent("\($0)/meta.json")) }
+            .filter { $0["isArchived"] as? Bool != true }
+            .compactMap { m in ms(m["updatedAtMs"]).map { (m, $0) } }
+            .sorted { $0.1 > $1.1 }
+        var agents: [Agent] = [], working: Set<String> = []
+        for (i, (m, updated)) in metas.enumerated() {
+            let busy = i < turns
+            guard busy || Date().timeIntervalSince(updated) < recentWindow, let id = m["sessionId"] as? String else { continue }
+            if busy { working.insert(id); if grokSince[id] == nil { grokSince[id] = Date() } }
+            let folder = (m["workspacePaths"] as? [String])?.first.map { ($0 as NSString).lastPathComponent } ?? ""
+            let title = m["title"] as? String ?? ""
+            var plan = grokPlan(id, in: root)
+            if busy, let p = plan, p.completed == p.total { plan = nil }      // la lista di una richiesta già finita
+            var a = Agent(name: shortTitle(title.isEmpty ? tr("Sessione Grok Build", "Grok Build session") : title),
+                          status: busy ? "busy" : "idle", since: busy ? grokSince[id]! : updated, project: folder, plan: plan)
+            a.source = "Grok Build"
+            a.appBundle = Self.grokBundle
+            a.keepAwake = busy && Date().timeIntervalSince(updated) < 3600    // come Codex: un'ora di silenzio al massimo
+            agents.append(a)
+        }
+        grokSince = grokSince.filter { working.contains($0.key) }
+        return agents
+    }
+
+    private var grokPlans: [String: (key: String, plan: PlanSummary?)] = [:]
+
+    /// L'ultima lista di passi (TodoWrite) nella trascrizione. Le voci possono arrivare una alla volta.
+    private func grokPlan(_ id: String, in root: URL) -> PlanSummary? {
+        let projects = root.appendingPathComponent("projects")
+        guard let file = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? [])
+            .map({ projects.appendingPathComponent("\($0)/agent-transcripts/\(id)/\(id).jsonl") })
+            .first(where: { FileManager.default.fileExists(atPath: $0.path) }), let st = stamp(file) else { return nil }
+        let key = "\(st.size)-\(st.mtime.timeIntervalSince1970)"
+        if let c = grokPlans[id], c.key == key { return c.plan }
+        var order: [String] = [], items: [String: (String, String)] = [:]
+        for line in jsonLines(readChunk(file, tail: true, bytes: 4_000_000), containing: ["TodoWrite"]) {
+            for block in ((line["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? [] {
+                guard var input = block["input"] as? [String: Any] else { continue }
+                if input["toolName"] as? String == "TodoWrite" {
+                    if let s = input["arguments"] as? String { input = (try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any]) ?? [:] }
+                    else { input = input["arguments"] as? [String: Any] ?? [:] }
+                } else if block["name"] as? String != "TodoWrite" { continue }
+                guard let todos = input["todos"] as? [[String: Any]] else { continue }
+                let ids = todos.enumerated().map { $1["id"] as? String ?? "\($0)" }
+                let update = input["merge"] as? Bool ?? ids.allSatisfy { items[$0] != nil }
+                if !update { order = []; items = [:] }
+                for (i, t) in zip(ids, todos) {
+                    if items[i] == nil { order.append(i) }
+                    items[i] = (t["content"] as? String ?? items[i]?.0 ?? "", t["status"] as? String ?? items[i]?.1 ?? "pending")
+                }
+            }
+        }
+        let plan = summarize(order.compactMap { items[$0] }.filter { $0.1 != "cancelled" })
+        grokPlans[id] = (key, plan)
+        return plan
+    }
+
     /// La bacheca delle attività di Grok Build: ogni attività "in-progress" è un agente al lavoro,
     /// le sue sotto-attività (parentKey) danno l'avanzamento. Il file è una copia che l'app
     /// aggiorna mentre è aperta: ad app chiusa nessuna attività conta come "al lavoro".
@@ -325,7 +407,7 @@ final class OtherAgentsReader {
         guard let data = try? Data(contentsOf: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accounts = root["accounts"] as? [String: Any] else { return [] }
-        let bundle = "com.todesktop.230313mzl4w4u92"
+        let bundle = Self.grokBundle
         let appOpen = isAppOpen(bundle)
 
         func ms(_ v: Any?) -> Date? {

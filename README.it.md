@@ -89,10 +89,11 @@ Gli agenti che legge, tutti in locale:
 | Codex | `~/.codex/sessions` | il piano a passi (`update_plan`) | apre la conversazione (`codex://threads/…`) |
 | Droid (Factory) | `~/.factory/sessions` | la lista `TodoWrite` | apre la sessione (`factory-desktop://sessions/…`) |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | `task.md` dell'agente, altrimenti i passi fatti | apre Antigravity |
-| Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (bacheca attività) | le sotto-attività | apre Grok Build |
+| Grok Build | `~/.grok/agent-host-daemon` (sessioni sul Mac) e `~/.grok/build-desktop/tracked-tasks.json` (bacheca attività) | la lista `TodoWrite` o le sotto-attività | apre Grok Build |
 
 Un agente di Codex o Droid che non scrive niente da 15 minuti viene considerato fermo.
-Per Grok Build conta solo mentre l'app è aperta: il file è una copia che l'app tiene aggiornata.
+Grok Build dice quanti turni sono in corso ma non quali: risultano al lavoro le sessioni con
+l'attività più recente. Le attività della sua bacheca contano solo mentre l'app è aperta.
 
 ## Installazione
 

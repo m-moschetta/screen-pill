@@ -85,11 +85,12 @@ The agents it reads, all locally:
 | Codex | `~/.codex/sessions` | its step plan (`update_plan`) | opens the conversation (`codex://threads/…`) |
 | Droid (Factory) | `~/.factory/sessions` | the `TodoWrite` list | opens the session (`factory-desktop://sessions/…`) |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` | the agent's `task.md`, otherwise the steps taken | opens Antigravity |
-| Grok Build | `~/.grok/build-desktop/tracked-tasks.json` (task board) | subtasks | opens Grok Build |
+| Grok Build | `~/.grok/agent-host-daemon` (sessions on this Mac) and `~/.grok/build-desktop/tracked-tasks.json` (task board) | the `TodoWrite` list or the subtasks | opens Grok Build |
 
 A Codex or Droid agent that has written nothing for 15 minutes is treated as stopped.
-Grok Build only counts
-while its app is open: the file is a copy that the app keeps up to date.
+Grok Build says how many turns are
+running but not which ones, so the most recently active sessions are shown as working.
+Tasks on its board only count while the app is open.
 
 ## Build and install
 
