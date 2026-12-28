@@ -115,6 +115,7 @@ protocol LogoControl: AnyObject {
     func unstick()
     func lightWithLidClosed()
     func fade(lit: Bool, over seconds: Double)
+    func dim(over seconds: Double)
     func restore(lidClosed: Bool)
 }
 
@@ -188,14 +189,55 @@ final class Logo: LogoControl {
         set("ClamshellUpdate", 1, only: displaySel, displays)
     }
 
+    /// Una sfumatura così lenta da tenere la mela ferma dov'è.
+    private static let still = NSNumber(value: 1e9)
+    private static let glow = 0.1
+    private var isHeld = false
+    private var fadeID = 0
+
+    /// Scende fino a un filo di luce e resta lì. Dal buio completo macOS la fa risalire solo dopo
+    /// aver visto lo schermo interno acceso, o dopo un secondo: con un monitor lo schermo interno
+    /// è spento, e i lampi non partirebbero mai.
+    func dim(over seconds: Double) {
+        guard !isHeld else { return }
+        fadeID += 1
+        let id = fadeID, d = max(seconds, 0.3), end = Date().addingTimeInterval(d + 0.5)
+        set("LEPWMFactorFadeDuration", NSNumber(value: d))
+        set("DisplayLogicalState", 1)
+        func watch() {
+            guard id == fadeID else { return }
+            if declaredLevel <= Self.glow {
+                set("LEPWMFactorFadeDuration", Self.still)
+                set("DisplayLogicalState", 2)
+                isHeld = true
+            } else if Date() < end {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: watch)
+            }
+        }
+        watch()
+    }
+
+    /// Da ferma lo stato è già "accesa", e riscriverlo non farebbe niente: prima lo si cambia.
+    private func release() {
+        fadeID += 1
+        guard isHeld else { return }
+        set("LEPWMFactorFadeDuration", Self.still)
+        set("DisplayLogicalState", 1)
+        isHeld = false
+    }
+
     /// Sfuma verso acceso o spento in `seconds`.
     func fade(lit: Bool, over seconds: Double) {
+        if lit { release() } else { fadeID += 1; isHeld = false }
         set("LEPWMFactorFadeDuration", NSNumber(value: seconds))
         set("DisplayLogicalState", lit ? 2 : 1)
     }
 
     /// Ridà la mela a macOS.
     func restore(lidClosed: Bool) {
+        // Se l'app è morta la guardia non sa se era ferma: il giro lento non si vede comunque.
+        isHeld = true
+        release()
         set("LEPWMFactorFadeDuration", 0)
         set("DisplayLogicalState", 2)
         if lidClosed { set("ClamshellUpdate", 1) }
@@ -612,7 +654,9 @@ final class LidMode {
     private func relight(_ tries: Int = 0) {
         guard pulses, let logo = sys.logo, logo.isEnabled else { return }
         logo.lightWithLidClosed()
-        playWhatFits()
+        isLogoOurs = true
+        if isPulsingAtDesk { playID += 1; pulseTimer?.invalidate() }      // un ritmo già partito la rispegnerebbe
+        if isPulsingAtDesk { playWhenLit(Date().addingTimeInterval(2.5)) } else { playWhatFits() }
         // Nel registro, se il LED si accende davvero: subito e dopo un paio di minuti.
         for start in [0.0, 120.0] {
             var top = 0.0
@@ -620,11 +664,18 @@ final class LidMode {
             DispatchQueue.main.asyncAfter(deadline: .now() + start + 8.3) { [weak self] in
                 guard let self, self.pulses else { return }
                 // Collegando o cambiando schermi macOS può rispegnerla: si riprova.
-                if self.isPulsingAtDesk && start == 0 && top < 0.05 && tries < 3 { self.relight(tries + 1); return }
+                if self.isPulsingAtDesk && start == 0 && top < 0.5 && tries < 3 { self.relight(tries + 1); return }
                 let sec = Int(self.sys.now().timeIntervalSince(self.closedAt))
                 log(tr("mela: livello massimo \(String(format: "%.2f", top)) dopo \(sec) s", "logo: top level \(String(format: "%.2f", top)) after \(sec) s"))
             }
         }
+    }
+
+    /// Con il monitor la prima accensione può tardare un secondo: partendo prima la si annullerebbe.
+    private func playWhenLit(_ end: Date) {
+        guard isPulsingAtDesk, let logo = sys.logo else { return }
+        if logo.level > 0.5 || Date() > end { playWhatFits(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.playWhenLit(end) }
     }
 
     /// A coperchio aperto, dopo un risveglio: se la mela è rimasta spenta la riaccende.
@@ -639,6 +690,8 @@ final class LidMode {
         }
     }
 
+    /// Accesa da noi a coperchio chiuso: va ridata a macOS anche se nessun ritmo è ancora partito.
+    private var isLogoOurs = false
     private var wanted: BlinkPattern? { waiting > 0 ? BlinkPattern.current : nil }
 
     private func updatePulse() {
@@ -661,7 +714,7 @@ final class LidMode {
         func run(_ i: Int) {
             guard id == playID else { return }
             let s = steps[i % steps.count]
-            sys.logo?.fade(lit: s.lit, over: s.fade)
+            if !s.lit && isPulsingAtDesk { sys.logo?.dim(over: s.fade) } else { sys.logo?.fade(lit: s.lit, over: s.fade) }
             pulseTimer?.invalidate()
             let t = Timer(timeInterval: s.seconds, repeats: false) { _ in run(i + 1) }
             RunLoop.main.add(t, forMode: .common)
@@ -688,7 +741,8 @@ final class LidMode {
 
     private func stopPulse() {
         if displayAssertion != 0 { IOPMAssertionRelease(displayAssertion); displayAssertion = 0 }
-        guard pulseTimer != nil else { return }
+        guard pulseTimer != nil || isLogoOurs else { return }
+        isLogoOurs = false
         playID += 1
         pulseTimer?.invalidate(); pulseTimer = nil
         sys.logo?.restore(lidClosed: sys.isClosed())
