@@ -304,7 +304,7 @@ func durationText(_ t: TimeInterval, short: Bool = false) -> String {
     let m = Int((t / 60).rounded())
     if m < 1 { return short ? "<1′" : tr("meno di un minuto", "less than a minute") }
     if m < 60 { return short ? "\(m)′" : "\(m) min" }
-    return short ? "\(m / 60)h\(String(format: "%02d", m % 60))" : "\(m / 60) h \(m % 60) min"
+    return short ? "\(m / 60)h\(String(format: "%02d", m % 60))" : "\(m / 60) h" + (m % 60 == 0 ? "" : " \(m % 60) min")
 }
 
 /// Riga di dettaglio di un agente: avanzamento, passo in corso, da quanto.
@@ -562,6 +562,7 @@ final class StatusView: NSView {
     var agents: [Agent] = []
     var showText = true
     var finishedNote = false
+    var battery = Battery.read      // nelle immagini d'esempio è finta
     var anchor = CGPoint(x: 0.3, y: 0.35)    // posizione relativa del blocco, cambia ogni minuto
 
     override var isFlipped: Bool { true }
@@ -583,7 +584,18 @@ final class StatusView: NSView {
         var lines: [(NSAttributedString, CGFloat)] = []   // (testo, spazio sopra)
         var ring: (line: Int, progress: Double)?           // anello accanto al conto alla rovescia
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"
-        lines.append((attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight), 0))
+        let clock = NSMutableAttributedString(attributedString: attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight))
+        if let b = battery() {
+            let color = b.isLow ? NSColor(red: 0.62, green: 0.40, blue: 0.12, alpha: 1)
+                : b.charging ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1) : gray(0.36)
+            let icon = NSTextAttachment()
+            icon.image = b.icon(color)
+            icon.bounds = NSRect(x: 0, y: -1, width: 25, height: 12)
+            clock.append(attr("     ", 15, color))
+            clock.append(NSAttributedString(attachment: icon))
+            clock.append(attr("  " + b.text, 15, color))
+        }
+        lines.append((clock, 0))
 
         let busy = activeFirst(agents)
         let head: String

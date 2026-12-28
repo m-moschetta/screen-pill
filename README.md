@@ -31,7 +31,7 @@ If you would rather build from source, use `./install.sh` instead of the downloa
 ## What it does
 
 - **Black screen after 90 seconds of no input**, if at least one agent is working:
-  the time, how many agents are working and, for each one, progress (▰▰▱ 2/3), the
+  the time, the battery, how many agents are working and, for each one, progress (▰▰▱ 2/3), the
   current step and how long it has been running. The text moves every minute so it
   does not mark the panel. Touch the mouse or keyboard to close it.
 - **Screen off** 90 seconds after every agent has finished, or right away if you step

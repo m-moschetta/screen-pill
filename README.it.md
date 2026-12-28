@@ -32,7 +32,7 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
 ## Cosa fa
 
 - **Schermata nera dopo 90 secondi senza toccare nulla**, se almeno un agente è al
-  lavoro: ora, numero di agenti al lavoro e, per ognuno, avanzamento (▰▰▱ 2/3),
+  lavoro: ora, batteria, numero di agenti al lavoro e, per ognuno, avanzamento (▰▰▱ 2/3),
   passo in corso e da quanto tempo lavora. Il testo si sposta ogni minuto per non
   segnare il pannello. Basta toccare mouse o tastiera per chiuderla.
 - **Schermo spento** 90 secondi dopo che tutti gli agenti hanno finito, oppure
