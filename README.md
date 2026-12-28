@@ -17,6 +17,14 @@ When they are all done, it turns the screen off and the Mac goes to sleep on its
 
 The app is universal (Apple silicon and Intel) and needs macOS 14.4 or later.
 
+Or install it with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask m-moschetta/tap/screen-pill
+```
+
+If you downloaded the ZIP:
+
 1. Unzip it and drag **Screen Pill** to **Applications**.
 2. Open it. It is signed with a Developer ID (THINKING SRL) and notarized by Apple.
 

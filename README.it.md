@@ -18,6 +18,14 @@ a dormire da solo.
 
 L’app è universale (Apple Silicon e Intel) e richiede macOS 14.4 o successivo.
 
+Oppure installala con [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask m-moschetta/tap/screen-pill
+```
+
+Se hai scaricato lo ZIP:
+
 1. Decomprimi lo ZIP e trascina **Screen Pill** in **Applicazioni**.
 2. Aprila. È firmata con Developer ID (THINKING SRL) e notarizzata da Apple.
 
