@@ -43,6 +43,13 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   lavoro: ora, batteria, numero di agenti al lavoro e, per ognuno, avanzamento (▰▰▱ 2/3),
   passo in corso e da quanto tempo lavora. Il testo si sposta ogni minuto per non
   segnare il pannello. Basta toccare mouse o tastiera per chiuderla.
+- **Consumi**: nel menu, nell'elenco dell'isola e sulla schermata nera vedi quanti watt usa il
+  Mac e dove vanno quelli dell'alimentatore (*L'alimentatore dà 67 W (massimo 94): 19 al Mac, 48
+  alla batteria*), quindi se la batteria si carica davvero. Se
+  l'alimentatore non basta diventa arancione: *collegato ma si scarica, −22 W*. Accanto a ogni
+  agente al lavoro ci sono i suoi watt. Sono medie dell'ultimo minuto. Se il Mac alimenta un
+  telefono o un disco dalle porte USB-C vedi anche quanto prende (*di cui 5 W ai dispositivi
+  collegati*); quel dato macOS lo aggiorna una volta al minuto.
 - **Schermo spento** 90 secondi dopo che tutti gli agenti hanno finito, oppure
   subito se ti allontani e non lavora nessuno.
 - **Altri schermi**: senza OLED il nero usa comunque la retroilluminazione, quindi Screen
@@ -186,6 +193,12 @@ per questo è nella lista `--ignore` di default.
   `claude://code/continue?session=…`, `codex://threads/…` e `factory-desktop://sessions/…`. Non sono interfacce
   documentate: un aggiornamento di quelle app può far sparire i loro agenti
   dalla schermata (il resto continua a funzionare).
+- I watt di un agente sono solo quelli della CPU, per il suo processo e i comandi che lancia: la
+  somma è sempre più bassa del consumo del Mac, che comprende schermo, GPU e tutto il resto. I
+  comandi che durano pochi secondi sono in parte stimati. Le build di Xcode e i simulatori girano
+  in processi di sistema e non vengono contati. Codex, Droid, Antigravity e Grok Build usano un
+  processo comune: con più conversazioni al lavoro vedi il totale (*12 W in 3*). Sui Mac Intel i
+  watt degli agenti non ci sono. I sensori del Mac non sono documentati da Apple.
 - La stima del tempo è una media: se un passo è molto più lungo degli altri
   (una build, dei test), sbaglia per difetto finché quel passo non finisce.
 - Nella Dynamic Island c'è posto per poche attività. Se è già occupata, per esempio

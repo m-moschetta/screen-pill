@@ -42,6 +42,12 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   the time, the battery, how many agents are working and, for each one, progress (▰▰▱ 2/3), the
   current step and how long it has been running. The text moves every minute so it
   does not mark the panel. Touch the mouse or keyboard to close it.
+- **Power**: the menu, the island's list and the black screen show how many watts the Mac is
+  using and where the charger's watts go (*The charger gives 67 W (94 max): 19 to the Mac, 48 to
+  the battery*), so you know whether the battery is really charging. If the charger isn't enough it turns orange: *plugged in but draining, −22 W*. Each
+  working agent shows its own watts. All are averages over the last minute. If the Mac powers a
+  phone or a drive over USB-C, you also see how much it takes (*5 W of it for connected
+  devices*); macOS updates that figure once a minute.
 - **Screen off** 90 seconds after every agent has finished, or right away if you step
   away and nothing is working.
 - **Other displays**: without an OLED, black still uses the backlight, so Screen Pill
@@ -186,6 +192,12 @@ screen is on. In our case it was Antigravity, for days on end: that is why it is
   `factory-desktop://sessions/…`. None of these are documented interfaces: an update to
   one of those apps can make its agents disappear from the screen (the rest keeps
   working).
+- An agent's watts are CPU only, for its process and the commands it runs: they always add up to
+  less than what the Mac uses, which includes the display, the GPU and everything else. Commands
+  that last a few seconds are partly estimated. Xcode builds and simulators run in system
+  processes and are not counted. Codex, Droid, Antigravity and Grok Build share one process: with
+  several conversations working you see the total (*12 W across 3*). Intel Macs don't show watts
+  per agent. Apple does not document the Mac's sensors.
 - The time estimate is an average: if one step is much longer than the others (a build,
   some tests), it is too low until that step finishes.
 - The Dynamic Island has room for few activities. If it is already taken, for example
