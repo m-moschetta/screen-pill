@@ -48,6 +48,11 @@ If you would rather build from source, use `./install.sh` instead of the downloa
   working agent shows its own watts. All are averages over the last minute. If the Mac powers a
   phone or a drive over USB-C, you also see how much it takes (*5 W of it for connected
   devices*); macOS updates that figure once a minute.
+- **Updates**: once a day the app checks GitHub for a new version and shows what changed; a blue
+  arrow next to the icon tells you when there is one. With **Update automatically** in the menu
+  it installs without asking, when no agent is working. This is the only time it goes online,
+  and it sends nothing about your agents. Updates are handled by
+  [Sparkle](https://sparkle-project.org) (MIT).
 - **Screen off** 90 seconds after every agent has finished, or right away if you step
   away and nothing is working.
 - **Other displays**: without an OLED, black still uses the backlight, so Screen Pill
