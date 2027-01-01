@@ -368,6 +368,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     var onToggleIsland: (() -> Void)?
     var onToggleLid: (() -> Void)?
     weak var lid: LidMode?
+    weak var updates: Updates?
 
     init(reader: AgentReader) {
         self.reader = reader
@@ -407,6 +408,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
             }
             b.toolTip = busy.map { a in a.name + (a.isWaiting ? " · " + tr("aspetta te", "needs you") : "") + (estimate(a).map { " · " + tr("fine tra ~\(durationText($0.remaining))", "done in ~\(durationText($0.remaining))") } ?? "") }.joined(separator: "\n")
         }
+        if let v = updates?.available {
+            t.append(NSAttributedString(string: " ↑", attributes: [.font: font, .foregroundColor: NSColor.systemBlue]))
+            b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + tr("Aggiornamento \(v) disponibile", "Update \(v) available")
+        }
         b.attributedTitle = t
     }
 
@@ -423,6 +428,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let head = NSMenuItem(title: headText, action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
+        if let v = updates?.available {
+            let mi = NSMenuItem(title: tr("Installa l'aggiornamento \(v)…", "Install update \(v)…"), action: #selector(checkUpdates), keyEquivalent: "")
+            mi.target = self
+            mi.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [.systemBlue]))
+            menu.addItem(mi)
+        }
 
         let battery = Battery.read()
         let lines = [battery.map { tr("Batteria \($0.text)", "Battery \($0.text)") }, powerLine(EnergyMeter.shared.power(), plugged: battery?.plugged ?? false)].compactMap { $0 }
@@ -521,6 +532,15 @@ final class MenuBar: NSObject, NSMenuDelegate {
         // Solo quando gira come app: da terminale non c'è niente da gestire.
         if isAppBundle {
             menu.addItem(.separator())
+            if let updates {
+                let c = NSMenuItem(title: tr("Cerca aggiornamenti…", "Check for updates…"), action: #selector(checkUpdates), keyEquivalent: "")
+                c.target = self
+                menu.addItem(c)
+                let a = NSMenuItem(title: tr("Aggiorna da sola", "Update automatically"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
+                a.target = self
+                a.state = updates.automatic ? .on : .off
+                menu.addItem(a)
+            }
             let login = NSMenuItem(title: tr("Apri al login", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
             login.target = self
             login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -533,6 +553,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
     @objc func chooseAway(_ sender: NSMenuItem) {
         if let mode = (sender.representedObject as? String).flatMap(AwayMode.init) { AwayMode.current = mode }
     }
+
+    @objc func checkUpdates() { updates?.check() }
+    @objc func toggleAutoUpdate() { updates?.automatic.toggle() }
 
     @objc func toggleDim() { MonitorDimmer.isEnabled.toggle() }
 
@@ -713,6 +736,7 @@ final class Controller: NSObject {
     var island: Island?
     let lid = LidMode()
     let beep = WaitBeep()
+    var updates: Updates?
     let awayHold = AwayHold()         // Mac sveglio a display spento
     var manualUntil = Date.distantPast
     var lastMenuRefresh = Date.distantPast   // aperta dal menu: ignora i movimenti per qualche secondo
@@ -735,6 +759,9 @@ final class Controller: NSObject {
         }
         setUpIsland()
         menuBar?.lid = lid
+        updates = makeUpdates()
+        updates?.onChange = { [weak self] in self?.refresh() }
+        menuBar?.updates = updates
         menuBar?.onToggleLid = { [weak self] in self?.toggleLid() }
         if LidMode.isSupported {
             lid.onLidClosed = { [weak self] in self?.hide(); self?.refresh() }
@@ -795,6 +822,7 @@ final class Controller: NSObject {
             self?.lid.update(agents)
             self?.awayHold.update(agents)
             self?.beep.update(agents)
+            if let self { self.updates?.tick(lidClosed: self.lid.isWorkingClosed, idle: self.shownAt == nil && !agents.contains { $0.isActive }) }
         }
     }
 

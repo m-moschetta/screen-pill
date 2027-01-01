@@ -50,6 +50,11 @@ Se preferisci compilare dai sorgenti, puoi usare `./install.sh` come alternativa
   agente al lavoro ci sono i suoi watt. Sono medie dell'ultimo minuto. Se il Mac alimenta un
   telefono o un disco dalle porte USB-C vedi anche quanto prende (*di cui 5 W ai dispositivi
   collegati*); quel dato macOS lo aggiorna una volta al minuto.
+- **Aggiornamenti**: una volta al giorno l'app guarda su GitHub se c'è una versione nuova e
+  mostra le novità; una freccia blu accanto all'icona avvisa quando ce n'è una. Con **Aggiorna
+  da sola** nel menu installa senza chiedere, quando nessun agente lavora. È l'unica volta in
+  cui si collega a internet, e non manda dati sugli agenti. Gli aggiornamenti li gestisce
+  [Sparkle](https://sparkle-project.org) (MIT).
 - **Schermo spento** 90 secondi dopo che tutti gli agenti hanno finito, oppure
   subito se ti allontani e non lavora nessuno.
 - **Altri schermi**: senza OLED il nero usa comunque la retroilluminazione, quindi Screen
