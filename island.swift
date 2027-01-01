@@ -27,6 +27,7 @@ struct IslandGeometry: Equatable {
     static let side: CGFloat = 48          // spazio ai lati del ritaglio quando è chiusa
     static let openWidth: CGFloat = 440
     static let rowHeight: CGFloat = 44
+    static let footerHeight: CGFloat = 30  // riga dei consumi, sotto l'elenco
     static let panel = NSSize(width: 520, height: 480)
 
     static func current() -> IslandGeometry? {
@@ -45,7 +46,7 @@ struct IslandGeometry: Equatable {
         switch phase {
         case .hidden: return NSSize(width: cutout.width - 2 * Self.topInset, height: barHeight)
         case .compact: return NSSize(width: cutout.width + 2 * Self.side, height: barHeight)
-        case .open: return NSSize(width: Self.openWidth, height: barHeight + 6 + CGFloat(rows) * Self.rowHeight + 12)
+        case .open: return NSSize(width: Self.openWidth, height: barHeight + 6 + CGFloat(rows) * Self.rowHeight + Self.footerHeight + 6)
         }
     }
 
@@ -156,21 +157,43 @@ struct IslandView: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, a in
                 IslandRow(agent: a) { onOpen(a) }
             }
+            IslandPower().frame(height: IslandGeometry.footerHeight)
         }
         .frame(width: IslandGeometry.openWidth)
+    }
+}
+
+/// In fondo all'elenco: quanto consuma il Mac e se la batteria si sta caricando.
+private struct IslandPower: View {
+    var body: some View {
+        let b = Battery.read(), p = EnergyMeter.shared.power()
+        HStack(spacing: 8) {
+            if let s = p.system { Text("Mac \(wattText(s))" + (p.devices.map { " · USB \(wattText($0))" } ?? "")).foregroundStyle(.white.opacity(0.7)) }
+            Spacer(minLength: 0)
+            if let b {
+                Image(systemName: b.state == .draining ? "exclamationmark.triangle.fill" : b.state == .charging ? "bolt.fill" : b.plugged ? "powerplug.fill" : "battery.75percent")
+                Text(b.text)
+            }
+        }
+        .foregroundStyle(b?.state == .draining || b?.isLow == true ? islandOrange : b?.state == .charging ? islandGreen : .white.opacity(0.55))
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .padding(.horizontal, 20)
     }
 }
 
 /// Riga di dettaglio breve: app, passi fatti, passo in corso.
 func rowDetail(_ a: Agent) -> String {
     var parts = [a.source]
+    if let w = a.power { parts.append(w.text) }
     if a.isWaiting {
         parts.append(tr("aspetta una tua risposta", "waiting for your answer"))
     } else if a.isBusy, let p = a.plan, !p.allDone {
         parts.append("\(p.completed)/\(p.total)")
         if let c = p.current { parts.append(c) }
     } else if let n = a.note { parts.append(n) }
-    if parts.count == 1 && !a.project.isEmpty { parts.append(a.project) }
+    if parts.count == (a.power == nil ? 1 : 2) && !a.project.isEmpty { parts.append(a.project) }
     return parts.joined(separator: " · ")
 }
 

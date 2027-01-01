@@ -366,6 +366,10 @@ final class LidMode {
     private var waiting = 0          // aspettano te: decide il lampeggio
     private var waitingRecent = 0    // solo da poco: decide se restare svegli
     private var lastActive = Date.distantPast
+    private var closedIdle = false   // coperchio chiuso quando nessuno era attivo
+    private var isDark = false       // da chiuso, mela spenta perché nessuno è attivo
+    /// C'è qualcosa da segnalare con la mela? Il minuto di attesa prima dello stop non conta.
+    private var hasSignal: Bool { busy + waiting > 0 }
     private var closedAt = Date.distantPast
     private var closedBattery: Int?
     private var hotSince: Date?
@@ -448,6 +452,10 @@ final class LidMode {
         busy = agents.filter { $0.needsMacAwake }.count
         waitingRecent = waits(under: Self.waitingLimit)
         waiting = waits(under: Self.maxClosed)
+        if closedIdle {      // chiuso senza agenti attivi: la lettura nuova lo conferma, inutile aspettare
+            closedIdle = false
+            if busy + waitingRecent == 0 { lastActive = .distantPast }
+        }
         evaluate()
     }
 
@@ -490,7 +498,7 @@ final class LidMode {
         // Chiuso senza niente da fare: il Mac sta andando in stop, non lo si risveglia.
         if closed && !external && !isHolding { stopped = true }
 
-        let desk = enabled() && closed && external && trouble == nil && now.timeIntervalSince(lastActive) < Self.grace
+        let desk = enabled() && closed && external && trouble == nil && busy + waitingRecent > 0
             && sys.logo?.isEnabled == true && !sys.isDisplayAsleep()
         if isPulsingAtDesk && !desk {
             isPulsingAtDesk = false
@@ -586,6 +594,8 @@ final class LidMode {
         closedBattery = sys.power()?.percent
         log(tr("coperchio chiuso con \(busy) agenti al lavoro", "lid closed with \(busy) agents working") + (closedBattery.map { ", \(tr("batteria", "battery")) \($0)%" } ?? ""))
         wattSamples = []
+        closedIdle = busy + waitingRecent == 0
+        isDark = false
         onLidClosed?()
         let lit = sys.logo?.isEnabled == true && !sys.isDisplayAsleep()
         if lit {
@@ -653,6 +663,8 @@ final class LidMode {
 
     private func relight(_ tries: Int = 0) {
         guard pulses, let logo = sys.logo, logo.isEnabled else { return }
+        guard hasSignal else { isDark = true; return }
+        isDark = false
         logo.lightWithLidClosed()
         isLogoOurs = true
         if isPulsingAtDesk { playID += 1; pulseTimer?.invalidate() }      // un ritmo già partito la rispegnerebbe
@@ -695,7 +707,18 @@ final class LidMode {
     private var wanted: BlinkPattern? { waiting > 0 ? BlinkPattern.current : nil }
 
     private func updatePulse() {
-        if pulseTimer != nil, wanted != playing { playWhatFits() }
+        guard hasSignal else {
+            guard pulseTimer != nil else { return }
+            // Resta riaccendibile: se un agente riparte prima dello stop, si ricomincia.
+            playID += 1
+            pulseTimer?.invalidate(); pulseTimer = nil
+            sys.logo?.fade(lit: false, over: 0.6)
+            isDark = true
+            log(tr("mela: nessun agente attivo, si spegne", "logo: no active agents, turning it off"))
+            return
+        }
+        if isDark { isDark = false; startPulse() }
+        else if pulseTimer != nil, wanted != playing { playWhatFits() }
     }
 
     /// Respiro lento mentre lavorano, il lampeggio scelto se un agente aspetta te.

@@ -8,6 +8,7 @@ struct Battery {
     var plugged: Bool
     var charging: Bool
     var minutes: Int?        // alla fine della batteria, o alla carica completa; nil se macOS la sta ancora stimando
+    var flow: Double? = nil  // watt che entrano nella batteria (negativi: escono); nil se non si sa
 
     var isLow: Bool { !plugged && percent <= 20 }
 
@@ -22,16 +23,23 @@ struct Battery {
             let charging = d[kIOPSIsChargingKey] as? Bool ?? false
             let left = d[charging ? kIOPSTimeToFullChargeKey : kIOPSTimeToEmptyKey] as? Int ?? -1
             return Battery(percent: now * 100 / max, plugged: d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue,
-                           charging: charging, minutes: left > 0 ? left : nil)
+                           charging: charging, minutes: left > 0 ? left : nil, flow: EnergyMeter.shared.power().battery)
         }
         return nil
     }
 
     var text: String {
         let time = minutes.map { durationText(Double($0) * 60) }
-        if charging { return "\(percent)% · " + (time.map { tr("in carica, piena tra ~\($0)", "charging, full in ~\($0)") } ?? tr("in carica", "charging")) }
-        if plugged { return "\(percent)% · " + tr("alimentatore collegato", "plugged in") }
-        return "\(percent)%" + (time.map { tr(" · ~\($0) rimasti", " · ~\($0) left") } ?? "")
+        let watts = flow.map { "\(Int(abs($0).rounded())) W" }
+        switch state {
+        case .charging:
+            // Il tempo vale solo se anche macOS la considera in carica.
+            return "\(percent)% · " + tr("in carica", "charging") + (watts.map { tr(" a \($0)", " at \($0)") } ?? "")
+                + (charging ? time.map { tr(", piena tra ~\($0)", ", full in ~\($0)") } ?? "" : "")
+        case .draining: return "\(percent)% · " + tr("collegato ma si scarica, −\(watts ?? "")", "plugged in but draining, −\(watts ?? "")")
+        case .holding: return "\(percent)% · " + tr("collegato, batteria ferma", "plugged in, battery steady")
+        case .unplugged: return "\(percent)%" + (time.map { tr(" · ~\($0) rimasti", " · ~\($0) left") } ?? "")
+        }
     }
 
     /// Una piccola batteria piena quanto quella vera.

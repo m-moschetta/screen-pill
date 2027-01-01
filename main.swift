@@ -122,6 +122,10 @@ struct Agent {
     var appBundle: String? = nil       // app da aprire al clic, per gli agenti non Claude
     var openLink: String? = nil        // link che apre proprio questa conversazione
     var note: String? = nil            // dettaglio quando manca la lista dei passi
+    var pid: pid_t? = nil              // il processo della sessione, se ne ha uno suo
+    var power: AgentPower? = nil       // quanto consuma mentre lavora (vedi energy.swift)
+    /// Chi ha un processo suo si misura da solo, gli altri insieme alla loro app.
+    var powerKey: String { pid.map { "pid \($0)" } ?? source }
     var isBusy: Bool { status == "busy" }
     var askedAt: Date? = nil           // ha una domanda aperta per te, da quando
     /// Aspetta te: una risposta o un permesso. Codex intanto può anche continuare a lavorare.
@@ -146,7 +150,7 @@ final class AgentReader {
     /// Tutti gli agenti: sessioni Claude Code, più Codex, Droid e Antigravity.
     func read(withPlans: Bool = true) -> [Agent] {
         lock.lock(); defer { lock.unlock() }
-        return readClaude(withPlans: withPlans) + others.read()
+        return EnergyMeter.shared.annotate(readClaude(withPlans: withPlans) + others.read())
     }
 
     /// Legge in background (può volerci più di un secondo) e risponde sul thread principale.
@@ -179,6 +183,7 @@ final class AgentReader {
                           project: (cwd as NSString).lastPathComponent,
                           plan: nil)
             a.hostSessionId = o["hostSessionId"] as? String
+            a.pid = pid_t(pid)
             if status == "idle", let since = Background.claudeSince(pid_t(pid)) {
                 a.status = "busy"
                 a.since = since
@@ -325,6 +330,7 @@ func detailLine(_ a: Agent) -> String {
         : a.isBusy ? tr("in corso da \(sinceText(a.since))", "running for \(sinceText(a.since))")
         : (a.status == "idle" ? tr("finito da \(sinceText(a.since))", "finished \(sinceText(a.since)) ago") : a.status)
     if let e = estimate(a) { state += "  ·  " + tr("fine tra ~\(durationText(e.remaining))", "done in ~\(durationText(e.remaining))") }
+    if let w = a.power { state += "  ·  \(w.text)" }
     return detail.isEmpty ? state : "\(detail)  ·  \(state)"
 }
 
@@ -417,6 +423,19 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let head = NSMenuItem(title: headText, action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
+
+        let battery = Battery.read()
+        let lines = [battery.map { tr("Batteria \($0.text)", "Battery \($0.text)") }, powerLine(EnergyMeter.shared.power(), plugged: battery?.plugged ?? false)].compactMap { $0 }
+        if let first = lines.first {
+            let mi = NSMenuItem(title: first, action: nil, keyEquivalent: "")
+            mi.isEnabled = false
+            if lines.count > 1 { mi.subtitle = lines[1] }
+            let draining = battery?.state == .draining
+            mi.image = NSImage(systemSymbolName: draining ? "exclamationmark.triangle.fill" : battery?.state == .charging ? "bolt.fill" : battery == nil || battery?.plugged == true ? "powerplug.fill" : "battery.75percent", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [draining ? .systemOrange : battery?.state == .charging ? .systemGreen : .secondaryLabelColor]))
+            menu.addItem(mi)
+            menu.addItem(.separator())
+        }
 
         func add(_ a: Agent) {
             let mi = NSMenuItem(title: a.name, action: #selector(openSession(_:)), keyEquivalent: "")
@@ -568,6 +587,7 @@ final class StatusView: NSView {
     var showText = true
     var finishedNote = false
     var battery = Battery.read      // nelle immagini d'esempio è finta
+    var power = EnergyMeter.shared.power      // come sopra
     var anchor = CGPoint(x: 0.3, y: 0.35)    // posizione relativa del blocco, cambia ogni minuto
 
     override var isFlipped: Bool { true }
@@ -590,9 +610,10 @@ final class StatusView: NSView {
         var ring: (line: Int, progress: Double)?           // anello accanto al conto alla rovescia
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"
         let clock = NSMutableAttributedString(attributedString: attr(tf.string(from: Date()), 54, gray(0.30), .ultraLight))
-        if let b = battery() {
-            let color = b.isLow ? NSColor(red: 0.62, green: 0.40, blue: 0.12, alpha: 1)
-                : b.charging ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1) : gray(0.36)
+        let battery = battery()
+        if let b = battery {
+            let color = b.isLow || b.state == .draining ? NSColor(red: 0.62, green: 0.40, blue: 0.12, alpha: 1)
+                : b.state == .charging ? NSColor(red: 0.20, green: 0.50, blue: 0.30, alpha: 1) : gray(0.36)
             let icon = NSTextAttachment()
             icon.image = b.icon(color)
             icon.bounds = NSRect(x: 0, y: -1, width: 25, height: 12)
@@ -601,6 +622,7 @@ final class StatusView: NSView {
             clock.append(attr("  " + b.text, 15, color))
         }
         lines.append((clock, 0))
+        if let p = powerLine(power(), plugged: battery?.plugged ?? false) { lines.append((attr(p, 13, gray(0.36)), 2)) }
 
         let busy = activeFirst(agents)
         let head: String
@@ -699,6 +721,7 @@ final class Controller: NSObject {
 
     func start() {
         log(tr("avviato: idle \(Int(cfg.idle))s, spegnimento dopo \(Int(cfg.offAfter))s, ignoro \(cfg.ignore)", "started: idle \(Int(cfg.idle))s, screen off after \(Int(cfg.offAfter))s, ignoring \(cfg.ignore)"))
+        EnergyMeter.shared.start()
         menuBar = MenuBar(reader: reader)
         menuBar?.onShowNow = { [weak self] in
             guard let self else { return }
@@ -714,7 +737,7 @@ final class Controller: NSObject {
         menuBar?.lid = lid
         menuBar?.onToggleLid = { [weak self] in self?.toggleLid() }
         if LidMode.isSupported {
-            lid.onLidClosed = { [weak self] in self?.hide() }
+            lid.onLidClosed = { [weak self] in self?.hide(); self?.refresh() }
             lid.start()
         }
         refresh()
@@ -965,14 +988,26 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == Lid.guardArgume
 
 let cfg = Config.fromArgs()
 
+/// Da terminale non c'è una media pronta: si misura per qualche secondo.
+func measuredReader() -> AgentReader {
+    let r = AgentReader()
+    _ = r.read()                    // dice quali processi seguire
+    EnergyMeter.shared.measureNow()
+    return r
+}
+
 if cfg.statusOnly {
-    let agents = AgentReader().read().sorted { ($0.isBusy ? 0 : 1, -$0.since.timeIntervalSince1970) < ($1.isBusy ? 0 : 1, -$1.since.timeIntervalSince1970) }
+    let agents = measuredReader().read().sorted { ($0.isBusy ? 0 : 1, -$0.since.timeIntervalSince1970) < ($1.isBusy ? 0 : 1, -$1.since.timeIntervalSince1970) }
     print(tr("inattivo da", "idle for") + " \(Int(systemIdleSeconds()))s")
     print(tr("blocchi schermo legittimi", "legitimate screen holds") + ": \(legitimateDisplayHolders(ignore: cfg.ignore))")
+    let battery = Battery.read()
+    if let b = battery { print(tr("batteria", "battery") + ": \(b.text)") }
+    if let p = powerLine(EnergyMeter.shared.power(), plugged: battery?.plugged ?? false) { print(p) }
     for a in agents {
         var s = "[\(a.isWaiting ? "waiting" : a.status)] \(a.source) · \(a.name) (\(a.project))"
         if let p = a.plan { s += " — \(p.completed)/\(p.total)" + (p.current.map { " · \($0)" } ?? "") }
         if let e = estimate(a) { s += " · " + tr("fine tra ~\(durationText(e.remaining)) (trascorsi \(durationText(e.elapsed)))", "done in ~\(durationText(e.remaining)) (\(durationText(e.elapsed)) elapsed)") }
+        if let w = a.power { s += " · \(w.text)" }
         if CommandLine.arguments.contains("--links"), let l = MenuBar.link(for: a) { s += "\n      → \(l)" }
         print(s)
     }
@@ -983,7 +1018,7 @@ if cfg.statusOnly {
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
     let size = NSScreen.main?.frame.size ?? NSSize(width: 1728, height: 1117)
     let v = StatusView(frame: NSRect(origin: .zero, size: size))
-    v.agents = AgentReader().read()
+    v.agents = measuredReader().read()
     v.anchor = CGPoint(x: 0.25, y: 0.3)
     guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { exit(1) }
     v.cacheDisplay(in: v.bounds, to: rep)
@@ -996,7 +1031,7 @@ app.setActivationPolicy(.accessory)
 
 // --menu: stampa il menu della barra come apparirebbe ora, ed esce.
 if CommandLine.arguments.contains("--menu") {
-    let mb = MenuBar(reader: AgentReader())
+    let mb = MenuBar(reader: measuredReader())
     let lid = LidMode()
     mb.lid = lid
     let m = NSMenu()
